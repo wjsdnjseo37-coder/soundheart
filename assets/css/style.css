@@ -187,7 +187,7 @@ svg { display: block; }
   background: linear-gradient(95deg, rgba(6, 6, 12, .9) 0%, rgba(6, 6, 12, .62) 40%, rgba(6, 6, 12, .06) 72%),
     linear-gradient(0deg, rgba(6, 6, 12, .78) 0%, transparent 46%);
 }
-.hero-copy { position: absolute; left: 34px; bottom: 34px; right: 34px; color: #fff; }
+.hero-copy { position: absolute; left: 66px; bottom: 34px; right: 34px; color: #fff; }
 .hero-eyebrow {
   display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
   color: #ffd2e2; background: rgba(255, 45, 120, .22); border: 1px solid rgba(255, 45, 120, .45);
