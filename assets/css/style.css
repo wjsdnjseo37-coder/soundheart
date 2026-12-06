@@ -684,7 +684,7 @@ svg { display: block; }
   .hero-desc { font-size: 12px; }
   .hero-eyebrow { font-size: 10px; }
   .hero-cta { height: 34px; padding: 0 14px; font-size: 12px; margin-top: 11px; }
-  .hero-nav { width: 30px; height: 30px; }
+  .hero-nav { display: none; }
   .hero-dots { right: 18px; bottom: 22px; }
   .hero-side { grid-template-rows: none; grid-template-columns: 1fr 1fr; gap: 10px; }
   .hero-sub { aspect-ratio: 16 / 9; border-radius: 12px; }
