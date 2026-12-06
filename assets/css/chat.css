@@ -430,3 +430,18 @@
   .room-side { width: 86%; max-width: 320px; }
   .rs-hero { height: 150px; }
 }
+
+/* 보정: 미니 컬렉션 카드의 힌트는 본문에만, 말풍선 최대 폭 */
+.col-card.mini .col-veil span { display: none; }
+.col-card.mini .col-veil { background: rgba(8, 8, 14, .32); }
+.col-card.mini .col-tier { font-size: 7.5px; padding: 1px 4px; }
+.col-card.mini .col-body b { font-size: 11.5px; }
+.col-card.mini .col-unlock { font-size: 9px; padding: 3px 6px; }
+.rs-sec .col-unlock { white-space: normal; }
+.msg { max-width: min(82%, 680px); }
+.msg.u { max-width: min(76%, 560px); }
+.chd-badge.voice { top: 48px; }
+
+/* 잠금 카드: 힌트는 본문에만 표시 (아트 위 문구는 아이콘만) */
+.col-veil span { display: none; }
+.col-veil { align-content: center; }

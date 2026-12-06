@@ -79,8 +79,8 @@
     ? `assets/chat/portrait-${c.theme || 'rain'}.jpg`
     : `assets/chars/${c.id}.jpg`);
   const cardArtOf = (c, i) => (c.custom
-    ? `assets/chat/${(D.THEMES.find((t) => t.id === (c.theme || 'rain')) || { art: 'theme-rain' }).art}.jpg`
-    : `assets/chars/scenes/${c.id}-${i + 1}.jpg`);
+    ? `assets/chat/${(D.THEMES.find((t) => t.id === (c.theme || 'rain')) || { art: 'theme-rain' }).art}.svg`
+    : `assets/chars/scenes/${c.id}-${i + 1}.svg`);
   const affOf = (id) => cs().affinity[id] || 0;
   const unlockedOf = (id) => cs().unlocked[id] || {};
   const collectionPct = (c) => Math.round((Object.keys(unlockedOf(c.id)).length / c.cards.length) * 100);
@@ -881,20 +881,19 @@
     updateAffUI();
     // 다음 답장
     const beats = c.sc[sess.scenario || 0] ? c.sc[sess.scenario || 0].beats : [];
+    const intent = intentOf(text);
     let reply;
-    let isBeat = false;
-    if (!sess.done && sess.beat < beats.length) {
+    const emotional = ['sad', 'love', 'happy', 'thanks'].indexOf(intent) >= 0;
+    if (!sess.done && sess.beat < beats.length && !emotional) {
       const b = beats[sess.beat];
       reply = { n: b[0], t: b[1] };
       sess.beat += 1;
-      isBeat = true;
       if (sess.beat >= beats.length) {
         sess.done = true;
         addAffinity(c, 10);
         toast('시나리오를 마쳤어요 · 호감도 +10');
       }
     } else {
-      const intent = intentOf(text);
       reply = pickFrom(c, intent);
       room.lastIntent = intent;
     }
@@ -1040,7 +1039,7 @@
           </div>
         </div>
         <div class="cc-themes" id="ccThemes">
-          ${themes.map((t, i) => `<button type="button" class="cc-theme ${i === 0 ? 'on' : ''}" data-theme="${t.id}"><img src="assets/chat/${t.art}.jpg${APP().ASSET_V}" alt=""><span>${t.icon} ${t.name}</span></button>`).join('')}
+          ${themes.map((t, i) => `<button type="button" class="cc-theme ${i === 0 ? 'on' : ''}" data-theme="${t.id}"><img src="assets/chat/${t.art}.svg${APP().ASSET_V}" alt=""><span>${t.icon} ${t.name}</span></button>`).join('')}
         </div>
       </div>
       <div class="modal-actions">
