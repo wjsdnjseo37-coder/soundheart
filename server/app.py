@@ -661,6 +661,21 @@ def _rate_ok(uid: str, limit=40, window=60) -> bool:
     return True
 
 
+@app.delete("/api/admin/characters/{char_id}")
+def api_admin_delete_character(char_id: str, request: Request):
+    """운영자: 시험·부적절 캐릭터 내리기(SH_ADMIN_TOKEN 필요)."""
+    token = os.environ.get("SH_ADMIN_TOKEN") or ""
+    given = request.headers.get("x-admin-token") or ""
+    if not token or not hmac.compare_digest(token, given):
+        raise HTTPException(401, "권한이 없어요")
+    s = store()
+    if not s.one("SELECT id FROM sh_characters WHERE id=?", [char_id]):
+        raise HTTPException(404, "없는 캐릭터예요")
+    for t in ("sh_characters", "sh_chat_msgs", "sh_chat_sessions", "sh_char_affinity", "sh_char_unlocks", "sh_char_favs"):
+        s.x(f"DELETE FROM {t} WHERE " + ("id=?" if t == "sh_characters" else "char_id=?"), [char_id])
+    return {"ok": True}
+
+
 @app.get("/api/chat/ranking")
 def api_chat_ranking(days: int = 7, limit: int = 10):
     """요즘 가장 많이 대화한 캐릭터 — DB(sh_chat_msgs) 집계."""
