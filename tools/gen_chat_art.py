@@ -216,21 +216,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_art  # noqa: E402
 
 SCENE_SVG = {
-    "seoha": [("garden", "violet", False), ("night", "indigo", True), ("garden", "plum", True)],
-    "haru": [("room", "plum", False), ("cafe", "violet", False), ("library", "amber", True)],
-    "doyun": [("cafe", "blue", False), ("cafe", "rose", False), ("city", "blue", True)],
-    "arin": [("library", "amber", False), ("library", "rose", False), ("room", "amber", True)],
-    "taeyo": [("ocean", "slate", False), ("night", "slate", False), ("ocean", "blue", True)],
-    "eunchae": [("cafe", "rose", False), ("library", "amber", False), ("library", "rose", True)],
-    "iseul": [("forest", "mint", False), ("forest", "sage", True), ("garden", "mint", True)],
-    "mido": [("room", "violet", False), ("city", "plum", False), ("room", "indigo", True)],
-    "reo": [("city", "amber", False), ("library", "slate", False), ("library", "amber", True)],
-    "moa": [("cafe", "peach", False), ("cafe", "amber", False), ("room", "peach", True)],
-    "seojin": [("ocean", "teal", False), ("ocean", "blue", False), ("night", "teal", True)],
-    "haram": [("night", "blue", False), ("night", "indigo", False), ("aurora", "violet", True)],
-    "sion": [("room", "amber", False), ("cafe", "plum", False), ("room", "amber", True)],
-    "jun": [("city", "teal", False), ("city", "mint", False), ("room", "teal", True)],
-    "deokbae": [("room", "amber", False), ("room", "sage", False), ("city", "amber", True)],
+    "seoha": [("garden", "violet", True), ("night", "indigo", True), ("garden", "plum", True)],
+    "haru": [("room", "plum", True), ("cafe", "violet", False), ("library", "amber", True)],
+    "doyun": [("cafe", "blue", True), ("cafe", "rose", True), ("city", "blue", True)],
+    "arin": [("library", "amber", True), ("library", "rose", False), ("room", "amber", True)],
+    "taeyo": [("ocean", "slate", True), ("night", "slate", False), ("ocean", "blue", True)],
+    "eunchae": [("cafe", "rose", True), ("library", "amber", False), ("library", "rose", True)],
+    "iseul": [("forest", "mint", True), ("forest", "sage", True), ("garden", "mint", True)],
+    "mido": [("room", "violet", True), ("city", "plum", False), ("room", "indigo", True)],
+    "reo": [("city", "amber", True), ("library", "slate", False), ("library", "amber", True)],
+    "moa": [("cafe", "peach", True), ("cafe", "amber", False), ("room", "peach", True)],
+    "seojin": [("ocean", "teal", True), ("ocean", "blue", False), ("night", "teal", True)],
+    "haram": [("night", "blue", True), ("night", "indigo", False), ("aurora", "violet", True)],
+    "sion": [("room", "amber", True), ("cafe", "plum", False), ("room", "amber", True)],
+    "jun": [("city", "teal", True), ("city", "mint", False), ("room", "teal", True)],
+    "deokbae": [("room", "amber", True), ("room", "sage", False), ("city", "amber", True)],
 }
 
 THEME_SVG = {
