@@ -852,6 +852,8 @@ svg { display: block; }
 .st-item b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-item em { font-style: normal; font-size: 11.5px; color: var(--dim); }
 .st-go { color: var(--pink-2); }
+.st-del { font-size: 11.5px; color: var(--dim); border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 8px; white-space: nowrap; }
+.st-del:hover { color: var(--pink-2); border-color: var(--pink); }
 .studio-list .num { color: var(--dim); font-weight: 600; }
 
 .clf-skel { padding: 18px; font-size: 12.5px; color: var(--dim); text-align: center; }

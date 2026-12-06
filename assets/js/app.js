@@ -1418,11 +1418,13 @@
         </div>
         <div class="panel studio-list">
           <h3>내가 올린 작품 <span class="num">${mine.length}</span></h3>
-          ${mine.length ? mine.map((w) => `<a class="st-item" href="#/play/${w.id}">
-            <img src="assets/covers/${w.cover || 'after-spring-rain'}.svg${ASSET_V}" alt="">
-            <span><b>${esc(w.title)}</b><em>${w.episodes ? w.episodes.length : 0}회차 · ${esc(D.genreById(w.genre).name)}</em></span>
-            <span class="st-go">${icon('play', 13)}</span>
-          </a>`).join('') : '<div class="empty-state">아직 올린 작품이 없어요.</div>'}
+          ${mine.length ? mine.map((w) => `<div class="st-item">
+            <a href="#/play/${w.id}" style="display:flex;align-items:center;gap:11px;flex:1;min-width:0">
+              <img src="assets/covers/${w.cover || 'after-spring-rain'}.svg${ASSET_V}" alt="">
+              <span><b>${esc(w.title)}</b><em>${w.episodes ? w.episodes.length : 0}회차 · ${esc(D.genreById(w.genre).name)}</em></span>
+            </a>
+            <button class="st-del" data-delwork="${w.id}" aria-label="작품 내리기">내리기</button>
+          </div>`).join('') : '<div class="empty-state">아직 올린 작품이 없어요.</div>'}
         </div>
       </div>${footerHTML()}`;
   }
@@ -1813,6 +1815,21 @@
       });
     }
     if (route === 'studio') {
+      $$('[data-delwork]').forEach((b) => b.addEventListener('click', async () => {
+        const id = b.dataset.delwork;
+        if (!confirm('이 작품을 내릴까요? 목록에서 사라집니다.')) return;
+        b.disabled = true;
+        try {
+          if (window.SH_API && SH_API.online()) {
+            await fetch('/api/works/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' });
+          }
+          state.artistWorks = (state.artistWorks || []).filter((w) => w.id !== id);
+          const idx = D.WORKS.findIndex((w) => w.id === id);
+          if (idx >= 0) D.WORKS.splice(idx, 1);
+          render();
+          toast('작품을 내렸어요');
+        } catch (e) { b.disabled = false; toast('내리지 못했어요'); }
+      }));
       const btn = $('#stPublish');
       if (btn) btn.addEventListener('click', async () => {
         const title = ($('#stTitle').value || '').trim();

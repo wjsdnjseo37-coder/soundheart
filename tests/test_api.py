@@ -247,3 +247,20 @@ def test_tts_live_edge():
     if not data:
         pytest.skip("edge-tts 응답 없음")
     assert len(data) > 2000 and data[:2] in (b"\xff\xf3", b"\xff\xfb", b"ID")
+
+
+def test_work_delete_owner_and_admin(monkeypatch):
+    c, me = demo()
+    body = {"title": "내릴 작품", "genre": "healing", "episodes": [{"title": "1화", "body": "본문"}]}
+    wid = c.post("/api/works", json=body).json()["work"]["id"]
+    other = TestClient(appmod.app)
+    other.post("/api/auth/demo", json={})
+    assert other.delete(f"/api/works/{wid}").status_code == 404      # 남의 작품은 못 내림
+    assert c.delete(f"/api/works/{wid}").status_code == 200
+    assert all(w["id"] != wid for w in c.get("/api/works").json()["works"])
+
+    wid2 = c.post("/api/works", json=body).json()["work"]["id"]
+    assert c.delete(f"/api/admin/works/{wid2}").status_code == 401   # 토큰 없음
+    monkeypatch.setenv("SH_ADMIN_TOKEN", "tok123")
+    assert c.delete(f"/api/admin/works/{wid2}", headers={"x-admin-token": "nope"}).status_code == 401
+    assert c.delete(f"/api/admin/works/{wid2}", headers={"x-admin-token": "tok123"}).status_code == 200

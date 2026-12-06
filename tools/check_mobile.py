@@ -65,6 +65,10 @@ def main():
             proc.terminate()
             raise SystemExit("서버가 뜨지 않았습니다")
     os.makedirs(args.shots, exist_ok=True)
+    if args.base:
+        print(f"[live] {base} 준비 중…", flush=True)
+        if not wait_up(base, timeout=180):
+            raise SystemExit("라이브 서비스가 응답하지 않습니다")
 
     errors: list[str] = []
     netfails: list[str] = []
@@ -85,6 +89,7 @@ def main():
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                                       is_mobile=True, has_touch=True, locale="ko-KR")
             page = ctx.new_page()
+            page.set_default_timeout(60000)
             page.on("console", lambda m: errors.append(f"console.{m.type}: {m.text}") if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(f"pageerror: {e} | {getattr(e, 'stack', '')}"))
             page.on("requestfailed", lambda r: netfails.append(f"{r.method} {r.url} — {r.failure}"))
@@ -98,7 +103,8 @@ def main():
             page.wait_for_timeout(400)
             shot(page, "02-login")
             page.click('[data-demo="fast"]')
-            page.wait_for_timeout(1500)
+            page.wait_for_function("window.SH_API && window.SH_API.loggedIn()", timeout=30000)
+            page.wait_for_timeout(600)
             me = page.evaluate("fetch('/api/me').then(r=>r.json())")
             assert me.get("loggedIn"), me
             coins0 = me["user"]["coins"]
@@ -170,7 +176,11 @@ def main():
             page.wait_for_timeout(200)
             page.fill("#chatInput", "오늘 하루가 조금 힘들었어요. 이야기 좀 들어줄래요?")
             page.click("#chatSend")
-            page.wait_for_timeout(9000)
+            page.wait_for_function("""() => {
+              const s = (window.SH_APP.state.chat.sessions['seoha'] || [])[0];
+              return s && s.msgs.filter(m => m.r === 'c').length >= 2;
+            }""", timeout=60000)
+            page.wait_for_timeout(1500)
             page.wait_for_timeout(1200)
             chat_voice = page.evaluate("""() => {
               const el = window.SH_AUDIO.neural.el;
@@ -220,7 +230,7 @@ def main():
             page.fill("#stBody1", "창밖에 비가 내립니다. 오늘 하루도 수고했어요. 이 편지는 당신에게 닿기를 바라며 씁니다.")
             shot(page, "13-studio")
             page.click("#stPublish")
-            page.wait_for_timeout(2500)
+            page.wait_for_timeout(4000)
             studio_works = page.evaluate("fetch('/api/works').then(r=>r.json()).then(j=>j.works.map(w=>w.title))")
             shot(page, "13b-studio-work")
 

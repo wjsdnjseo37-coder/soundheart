@@ -770,6 +770,34 @@ def api_create_work(body: dict, sh_sid: str | None = Cookie(default=None)):
     return {"ok": True, "work": [w for w in _user_works(u["id"]) if w["id"] == wid][0]}
 
 
+@app.delete("/api/works/{work_id}")
+def api_delete_work(work_id: str, sh_sid: str | None = Cookie(default=None)):
+    """내가 올린 작품 내리기."""
+    u = require_user(sh_sid)
+    s = store()
+    w = s.one("SELECT id FROM sh_works WHERE id=? AND user_id=?", [work_id, u["id"]])
+    if not w:
+        raise HTTPException(404, "내가 올린 작품이 아니에요")
+    s.x("DELETE FROM sh_episodes WHERE work_id=?", [work_id])
+    s.x("DELETE FROM sh_works WHERE id=?", [work_id])
+    return {"ok": True}
+
+
+@app.delete("/api/admin/works/{work_id}")
+def api_admin_delete_work(work_id: str, request: Request):
+    """운영자 작품 내리기 — SH_ADMIN_TOKEN 과 같은 값이 머리글에 있어야 합니다."""
+    token = os.environ.get("SH_ADMIN_TOKEN") or ""
+    given = request.headers.get("x-admin-token") or ""
+    if not token or not hmac.compare_digest(token, given):
+        raise HTTPException(401, "권한이 없어요")
+    s = store()
+    if not s.one("SELECT id FROM sh_works WHERE id=?", [work_id]):
+        raise HTTPException(404, "없는 작품이에요")
+    s.x("DELETE FROM sh_episodes WHERE work_id=?", [work_id])
+    s.x("DELETE FROM sh_works WHERE id=?", [work_id])
+    return {"ok": True}
+
+
 @app.get("/api/works")
 def api_works_list():
     s = store()
