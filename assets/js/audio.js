@@ -292,7 +292,7 @@ window.SH_AUDIO = (() => {
     const data = new Uint8Array(analyser.frequencyBinCount);
     analyser.getByteFrequencyData(data);
     ctx2d.clearRect(0, 0, w, h);
-    const bars = 56;
+    const bars = 68;
     const step = Math.floor(data.length / bars / 2);
     const bw = w / bars;
     const grad = ctx2d.createLinearGradient(0, h, 0, 0);
@@ -303,22 +303,37 @@ window.SH_AUDIO = (() => {
       let sum = 0;
       for (let k = 0; k < step; k++) sum += data[i * step + k] || 0;
       const v = (sum / step) / 255;
-      const bh = Math.max(2 * dpr, Math.pow(v, 1.25) * h * .95);
-      const x = i * bw + bw * .22;
-      ctx2d.globalAlpha = .25 + v * .65;
-      const r = Math.min(bw * .56, 3 * dpr);
+      const bh = Math.max(2 * dpr, Math.pow(v, 1.3) * h * .88);
+      const x = i * bw + bw * .3;
+      ctx2d.globalAlpha = .18 + v * .55;
+      const r = Math.min(bw * .40, 2.5 * dpr);
       ctx2d.beginPath();
-      if (ctx2d.roundRect) ctx2d.roundRect(x, h - bh, bw * .56, bh, r);
-      else ctx2d.rect(x, h - bh, bw * .56, bh);
+      if (ctx2d.roundRect) ctx2d.roundRect(x, h - bh, bw * .40, bh, r);
+      else ctx2d.rect(x, h - bh, bw * .40, bh);
       ctx2d.fill();
     }
     ctx2d.globalAlpha = 1;
   }
 
+  function debug() {
+    const e = this.engine;
+    const a = e && e.analyser;
+    let level = 0;
+    if (a) { const d = new Uint8Array(a.frequencyBinCount); a.getByteFrequencyData(d); level = Math.round(d.reduce((x, y) => x + y, 0) / d.length); }
+    return {
+      ctx: e && e.ctx ? e.ctx.state : 'none',
+      level,
+      scene: e ? e.scene : null,
+      speaking: speechAvailable() ? speechSynthesis.speaking : false,
+      koVoice: !!koVoice,
+      voices: speechAvailable() ? speechSynthesis.getVoices().length : 0,
+    };
+  }
+
   return {
     engine: new SoundEngine(),
     shortsEngine: new SoundEngine(),
-    speak, cancelSpeech, speechAvailable, drawBars,
+    speak, cancelSpeech, speechAvailable, drawBars, debug,
     get hasKorean() { return !!koVoice; },
   };
 })();

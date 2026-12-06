@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>모바일 미리보기 (390px)</title>
+<style>
+  body{margin:0;background:#15151c;display:flex;gap:24px;padding:20px 24px;font-family:system-ui,sans-serif;color:#ddd}
+  .frame{width:390px;height:820px;border-radius:26px;overflow:hidden;border:1px solid #333;box-shadow:0 20px 50px rgba(0,0,0,.5);background:#000}
+  iframe{width:390px;height:820px;border:0;display:block}
+  .cap{font-size:12px;margin-bottom:8px;color:#888}
+</style></head>
+<body>
+  <div><div class="cap">390px · A</div><div class="frame"><iframe id="a"></iframe></div></div>
+  <div><div class="cap">390px · B</div><div class="frame"><iframe id="b"></iframe></div></div>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const base = '../index.html#/';
+    document.getElementById('a').src = base + (q.get('a') || 'home');
+    document.getElementById('b').src = base + (q.get('b') || 'shorts');
+  </script>
+</body></html>

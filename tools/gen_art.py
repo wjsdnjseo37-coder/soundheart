@@ -332,6 +332,47 @@ def scene_room(rng, w, h, pal, char=True, big=False):
     return "".join(s)
 
 
+def avatar_art(slug, pal_name):
+    """Round-ready portrait: calm listener with headphones."""
+    w = h = 240
+    rng = random.Random(sum(map(ord, slug)) + 7)
+    pal = PALETTES[pal_name]
+    pid = 'av' + slug
+    body = hdr(w, h, pid)
+    body += f'<rect width="{w}" height="{h}" fill="url(#sky{pid})"/>'
+    # soft glow + concentric sound rings
+    body += f'<circle cx="120" cy="96" r="96" fill="url(#glow{pid})" opacity=".55"/>'
+    for i in range(3):
+        rr = 74 + i * 20
+        body += f'<circle cx="120" cy="120" r="{rr}" fill="none" stroke="{pal["accent"]}" stroke-opacity="{.16 - i*.04:.2f}" stroke-width="1.6"/>'
+    # stars
+    for _ in range(16):
+        body += f'<circle cx="{rng.uniform(8,232):.0f}" cy="{rng.uniform(8,120):.0f}" r="{rng.choice([.7,1,1.4]):.1f}" fill="#fff" opacity="{rng.uniform(.25,.8):.2f}"/>'
+    # shoulders
+    body += (f'<path d="M18,240 Q40,158 120,152 Q200,158 222,240 Z" fill="{pal["ground"]}"/>')
+    body += (f'<path d="M18,240 Q40,158 120,152" fill="none" stroke="{pal["glow"]}" stroke-opacity=".35" stroke-width="3"/>')
+    # neck
+    body += f'<rect x="104" y="132" width="32" height="30" rx="12" fill="{pal["ground"]}"/>'
+    # hair back
+    body += f'<path d="M76,104 Q76,52 120,50 Q164,52 164,104 L164,132 Q150,120 148,100 Q140,112 120,112 Q100,112 92,100 Q90,120 76,132 Z" fill="{pal["ground"]}"/>'
+    # head
+    body += f'<ellipse cx="120" cy="100" rx="41" ry="45" fill="{pal["ground"]}"/>'
+    # hair fringe
+    body += f'<path d="M79,98 Q82,54 120,52 Q158,54 161,98 Q150,76 128,74 Q106,72 79,98 Z" fill="{pal["ground"]}" opacity=".95"/>'
+    # headphones
+    body += f'<path d="M74,98 A46,50 0 0 1 166,98" fill="none" stroke="{pal["accent"]}" stroke-width="9" stroke-linecap="round"/>'
+    body += f'<rect x="64" y="94" width="18" height="36" rx="9" fill="{pal["accent"]}"/>'
+    body += f'<rect x="158" y="94" width="18" height="36" rx="9" fill="{pal["accent"]}"/>'
+    # rim light + cheek glow
+    body += f'<path d="M159,100 Q161,132 140,144" fill="none" stroke="{pal["glow"]}" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/>'
+    body += f'<circle cx="120" cy="132" r="26" fill="{pal["glow"]}" opacity=".08" filter="url(#soft{pid})"/>'
+    body += finish(w, h, pid)
+    svg = body.replace("__SKY0__", pal["sky"][0]).replace("__SKY1__", pal["sky"][1]) \
+               .replace("__GLOW__", pal["glow"]).replace("__GROUND__", pal["ground"]) \
+               .replace("__PID__", pid)
+    return svg
+
+
 SCENES = dict(night=scene_night, forest=scene_forest, cafe=scene_cafe, fire=scene_fire,
               ocean=scene_ocean, library=scene_library, snow=scene_snow, city=scene_city,
               aurora=scene_aurora, cloud=scene_cloud, garden=scene_garden, room=scene_room)
@@ -462,8 +503,7 @@ def main():
         open(os.path.join(OUT, "shorts", sid + ".svg"), "w").write(svg)
         manifest["shorts"].append(sid)
     for slug, name, pal in CREATORS:
-        svg = build(slug, "cloud" if pal in ("plum", "rose", "peach") else "night", pal, 200, 200,
-                    char=True, cx=100, scale=2.4)
+        svg = avatar_art(slug, pal)
         open(os.path.join(OUT, "avatars", slug + ".svg"), "w").write(svg)
         manifest["avatars"].append(slug)
     for slug, kind, pal in BANNERS:
