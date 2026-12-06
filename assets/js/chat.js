@@ -150,7 +150,7 @@
     const sc = c.sc && c.sc[scenarioIdx || 0] ? c.sc[scenarioIdx || 0] : c.sc[0];
     const sess = {
       id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 999).toString(36),
-      ts: Date.now(), title: sc.title, scenario: scenarioIdx || 0, beat: 0, done: false, msgs: [],
+      ts: Date.now(), title: sc.title, scenario: c.sc[scenarioIdx || 0] ? (scenarioIdx || 0) : 0, beat: 0, done: false, msgs: [],
     };
     sess.msgs.push({ r: 'c', n: sc.intro[0], t: sc.intro[1], ts: Date.now(), intro: true });
     return sess;
@@ -392,6 +392,7 @@
         <div class="chd-art"><img src="${portraitOf(c)}${APP().ASSET_V}" alt="${esc(c.name)}">
           <div class="chd-art-shade"></div>
           <span class="chd-badge">#${esc(g.name)}</span>
+          ${c.voice ? `<span class="chd-badge voice">${ic('mic', 11)} 보이스톡</span>` : ''}
         </div>
         <div class="chd-info">
           <div class="chd-top">
@@ -602,7 +603,7 @@
     return `<div class="msg c ${m.intro ? 'intro-msg' : ''}">
       <img class="msg-av" src="${portraitOf(c)}${APP().ASSET_V}" alt="">
       <div class="msg-body">
-        ${m.n ? `<div class="narr">${esc(m.n)}</div>` : ''}
+        ${m.n ? `<div class="narr">${esc(m.n.replace(/\*/g, ''))}</div>` : ''}
         <div class="bubble">${esc(m.t)}</div>
         <button class="msg-say" data-say="${esc((m.t || '').slice(0, 300))}" title="음성으로 듣기">${ic('speaker', 13)}</button>
       </div>
@@ -819,12 +820,16 @@
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }
   function openRoomSide() {
-    document.getElementById('roomSide').classList.add('open');
-    document.getElementById('roomSideBg').classList.add('open');
+    const side = document.getElementById('roomSide');
+    const bg = document.getElementById('roomSideBg');
+    if (side) side.classList.add('open');
+    if (bg) bg.classList.add('open');
   }
   function closeRoomSide() {
-    document.getElementById('roomSide').classList.remove('open');
-    document.getElementById('roomSideBg').classList.remove('open');
+    const side = document.getElementById('roomSide');
+    const bg = document.getElementById('roomSideBg');
+    if (side) side.classList.remove('open');
+    if (bg) bg.classList.remove('open');
   }
   function closeRoomHist() {
     const h = document.getElementById('roomHist');
@@ -836,7 +841,7 @@
     if (!box) return;
     if (!cs().settings.chips) { box.innerHTML = ''; return; }
     const lastC = [...room.sess.msgs].reverse().find((m) => m.r === 'c');
-    const intent = lastC ? intentOf(lastC.t) : 'greet';
+    const intent = room.lastIntent || (lastC ? intentOf(lastC.t) : 'greet');
     const chips = chipsFor(room.c, intent);
     box.innerHTML = chips.map((t) => `<button class="chip-btn" data-chip="${esc(t)}">${esc(t)}</button>`).join('');
     box.querySelectorAll('[data-chip]').forEach((b) => b.addEventListener('click', () => {
