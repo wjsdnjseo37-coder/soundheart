@@ -182,7 +182,10 @@ def _edge_one(text: str, voice: str, rate: str, pitch: str, volume: str) -> byte
             return None
 
 
-def _gemini_one(text: str, voice: str, tone: str) -> bytes | None:
+_LAST: dict = {"gemini": "", "ms": 0}
+
+
+def _gemini_one(text: str, voice: str, tone: str, timeout: float = 18) -> bytes | None:
     """Gemini TTS — 감정 연기가 들어간 PCM(24kHz) 을 돌려준다. 실패하면 None."""
     key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("SH_GEMINI_API_KEY") or "").strip()
     if not key:
@@ -210,20 +213,33 @@ def _gemini_one(text: str, voice: str, tone: str) -> bytes | None:
     if token:
         headers["x-aica-relay"] = token
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    t0 = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             payload = json.loads(r.read().decode("utf-8"))
         parts = (((payload.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
         for p in parts:
             inline = p.get("inlineData") or p.get("inline_data") or {}
             data = inline.get("data")
             if data:
+                _LAST["gemini"] = ""
+                _LAST["ms"] = int((time.time() - t0) * 1000)
                 return base64.b64decode(data)
-    except Exception as e:
+        _LAST["gemini"] = "no-audio: " + json.dumps(payload, ensure_ascii=False)[:220]
+    except urllib.error.HTTPError as e:
+        body = ""
         try:
-            print(f"[tts] gemini 실패: {str(e)[:160]}", flush=True)
+            body = e.read().decode("utf-8", "ignore")[:220]
         except Exception:
             pass
+        _LAST["gemini"] = f"HTTP {e.code} {body}"
+    except Exception as e:
+        _LAST["gemini"] = f"{type(e).__name__}: {str(e)[:160]}"
+    _LAST["ms"] = int((time.time() - t0) * 1000)
+    try:
+        print(f"[tts] gemini 실패({_LAST['ms']}ms): {_LAST['gemini'][:180]}", flush=True)
+    except Exception:
+        pass
     return None
 
 
@@ -524,3 +540,14 @@ def duration_of(data: bytes) -> float:
         except Exception:
             pass
     return 0.0
+
+
+def diag_gemini(text: str, voice: str = "", tone: str = "warm") -> dict:
+    """Gemini TTS 한 문장 진단 — 릴레이가 TTS 모델을 통과시키는지 확인."""
+    v, _ = params(voice, tone)
+    t0 = time.time()
+    data = _gemini_one(text or "안녕하세요, 오늘 밤은 별이 참 많네요.", v, tone or "warm", timeout=25)
+    ms = int((time.time() - t0) * 1000)
+    return {"ok": bool(data), "ms": ms, "bytes": len(data) if data else 0,
+            "model": GEMINI_TTS_MODEL, "voice": v, "error": _LAST.get("gemini", ""),
+            "key": bool((os.environ.get("GEMINI_API_KEY") or "").strip())}

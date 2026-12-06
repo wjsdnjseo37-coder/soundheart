@@ -333,6 +333,12 @@ async def api_tts(text: str, voice: str = "", tone: str = "warm", rate: str = ""
     return Response(content=data, media_type="audio/mpeg", headers=headers)
 
 
+@app.get("/api/tts/diag")
+def api_tts_diag(text: str = "", voice: str = "", tone: str = "warm"):
+    """Gemini TTS 한 문장 진단(릴레이 통과 여부·지연)."""
+    return {"ok": True, **tts.diag_gemini(text, voice, tone)}
+
+
 @app.get("/api/tts/preview")
 async def api_tts_preview(text: str = "", voice: str = "", tone: str = "warm", engine: str = ""):
     """음성 진단용 — 길이·크기·엔진을 함께 돌려줍니다(운영 점검)."""
