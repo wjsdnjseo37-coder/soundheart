@@ -714,14 +714,15 @@
         </div>
         <div class="footer-links">
           <a href="#/genres">장르</a><a href="#/new">신작</a><a href="#/top100">TOP100</a>
-          <a href="#/shorts">쇼츠</a><a href="#/creators">크리에이터</a><a href="#/attendance">출석체크</a>
-          <a href="#/notices">공지사항</a><a href="#/help">고객센터</a>
+          <a href="#/shorts">쇼츠</a><a href="#/creators">크리에이터</a><a href="#/studio">스튜디오</a>
+          <a href="#/discount">할인관</a><a href="#/gifts">선물함</a><a href="#/events">이벤트</a>
+          <a href="#/attendance">출석체크</a><a href="#/notices">공지사항</a><a href="#/help">고객센터</a>
         </div>
       </div>
       <div class="footer-bottom">
-        <b>사운드하트</b> · 전연령 ASMR 오디오툰 플랫폼 (데모)<br>
-        본 사이트는 포트폴리오/데모 목적으로 제작된 가상 서비스입니다. 등장하는 작품·크리에이터·회사 정보는 모두 창작물이며 실제 인물·단체와 무관합니다.<br>
-        © 2026 SoundHeart. All sounds are procedurally generated in your browser.
+        <b>사운드하트</b> · 전연령 ASMR 오디오툰 · AI 캐릭터 채팅 플랫폼<br>
+        모든 작품은 전연령이 편안하게 들을 수 있는 건전한 내용으로 운영됩니다. AI 캐릭터의 대사는 생성형 AI가 만들며, 부적절한 내용은 필터로 막습니다.<br>
+        © 2026 SoundHeart. 음성은 신경망 음성 합성으로 제공됩니다.
       </div>
     </footer>`;
   }
@@ -1558,7 +1559,7 @@
             <a href="#/shorts">${icon('shorts', 17)} 쇼츠 보기</a>
             <button id="myTheme">${icon('moon', 17)} 테마 전환</button>
             ${state.loggedIn ? `<a href="#/login?switch=1">${icon('user', 17)} 계정 전환</a>` : `<a href="#/login">${icon('user', 17)} 로그인</a>`}
-            <button id="resetData" class="danger">${icon('close', 17)} 데모 데이터 초기화</button>
+            <button id="resetData" class="danger">${icon('close', 17)} 화면 데이터 초기화</button>
           </div>
         </div>
         <div>
