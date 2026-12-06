@@ -870,3 +870,17 @@ svg { display: block; }
 .cc-voice { display: flex; gap: 8px; align-items: center; }
 .cc-voice select { flex: 1; }
 .cc-voice button { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+
+/* 폼 요소(스튜디오·캐릭터 만들기) 다크/라이트 일관성 */
+.field textarea, .field select, .cc-form textarea, .cc-form select {
+  width: 100%; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 11px 13px; color: var(--text); font-size: 13.5px; outline: none; line-height: 1.6;
+  -webkit-appearance: none; appearance: none;
+}
+.field textarea { min-height: 96px; resize: vertical; }
+.field select, .cc-form select {
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; padding-right: 32px; height: 44px;
+}
+.field textarea:focus, .field select:focus, .cc-form textarea:focus, .cc-form select:focus { border-color: var(--pink); }

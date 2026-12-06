@@ -194,6 +194,10 @@ def main():
             page.wait_for_timeout(800)
             shot(page, "10b-chat-live-after")
             feed = page.inner_text("#chLiveFeed")
+            page.eval_on_selector("#chRanking", "e=>e.scrollIntoView({block:'center'})")
+            page.wait_for_timeout(1200)
+            shot(page, "10c-chat-ranking")
+            ranking_text = page.inner_text("#chRanking")
             msgs = page.evaluate("() => window.SH_APP.state.chat.sessions['seoha'][0].msgs.map(m=>({r:m.r,t:m.t}))")
             replies = [m for m in msgs if m["r"] == "c"]
             assert len(replies) >= 2, msgs[-3:]
@@ -257,6 +261,7 @@ def main():
                 "chat_sessions_chars": saved_reviews,
                 "ai_reply": ai_note,
                 "live_feed_excerpt": feed[:160],
+                "ranking_excerpt": ranking_text[:200],
                 "studio_works": studio_works, "studio_cleanup": studio_cleanup,
                 "tts": tts, "tts_play": tts_play, "player_voice": player_voice, "chat_voice": chat_voice,
                 "console_errors": errors,

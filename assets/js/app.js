@@ -1397,7 +1397,11 @@
   }
   function viewStudio() {
     const mine = state.artistWorks || [];
-    const covers = ['after-spring-rain', 'dawn-radio', 'rainy-bookshop', 'star-gardener', 'moonlit-library', 'campfire-stories'];
+    const covers = [
+      ['after-spring-rain', '봄비 내린 뒤'], ['dawn-radio', '새벽 라디오'], ['rainy-bookshop', '비 오는 서점'],
+      ['star-gardener', '별을 심는 정원'], ['moonlit-library', '달빛 도서관'], ['campfire-stories', '모닥불 이야기'],
+      ['first-snow', '첫눈'], ['room-by-the-sea', '바다가 들리는 방'],
+    ];
     return `${pageHead('크리에이터 스튜디오', '내 목소리로 만든 오디오툰을 올려 보세요. 회차를 등록하면 바로 재생할 수 있습니다.', '스튜디오')}
       <div class="studio-wrap">
         <div class="panel studio-form">
@@ -1406,7 +1410,7 @@
           <div class="field"><label for="stDesc">소개</label><textarea id="stDesc" maxlength="300" placeholder="어떤 이야기인지 한두 줄로 적어 주세요."></textarea></div>
           <div class="st-row">
             <div class="field"><label for="stGenre">장르</label><select id="stGenre">${D.GENRES.filter((g) => g.id !== 'all').map((g) => `<option value="${g.id}">${g.name}</option>`).join('')}</select></div>
-            <div class="field"><label for="stCover">표지</label><select id="stCover">${covers.map((c) => `<option value="${c}">${c}</option>`).join('')}</select></div>
+            <div class="field"><label for="stCover">표지</label><select id="stCover">${covers.map((c) => `<option value="${c[0]}">${c[1]}</option>`).join('')}</select></div>
           </div>
           <h4>회차 (1화부터)</h4>
           <div class="field"><label>1화 제목</label><input id="stEp1" maxlength="40" placeholder="1화 · 첫 번째 밤"></div>

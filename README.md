@@ -41,9 +41,11 @@
 | GET/POST | `/api/works/{id}/reviews` | 리뷰 |
 | GET/POST | `/api/chars/{id}/comments` · `/api/comments/{id}/like` | 댓글·좋아요 |
 | GET | `/api/chat/live` | 캐릭터 실시간 대화 피드(DB) |
+| GET | `/api/chat/ranking` | 최근 7일 대화 랭킹(DB 집계) |
 | POST | `/api/chat/send` | 대화 전송 → Gemini 대사·추천답변 |
 | GET/POST | `/api/chat/sessions` | 대화 세션 |
 | POST | `/api/works` | 크리에이터 스튜디오 작품 등록 |
+| DELETE | `/api/works/{id}` | 내가 올린 작품 내리기(운영자용 `/api/admin/works/{id}` 는 `x-admin-token`) |
 | GET | `/api/tts` | 낭독 MP3(`text`, `voice`, `tone`) |
 
 ## 정적 데모(GitHub Pages)

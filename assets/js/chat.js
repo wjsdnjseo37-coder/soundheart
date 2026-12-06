@@ -325,7 +325,7 @@
       <section class="section ch-sec">
         <div class="section-head">
           <h2 class="section-title"><span class="dot"></span>대화 랭킹 TOP 7 <span class="count">주간</span></h2>
-          <span class="ch-sec-note">DB에 쌓인 실제 대화 수</span>
+          <span class="ch-sec-note" id="chRankNote">DB에 쌓인 실제 대화 수</span>
         </div>
         <div class="ch-live-list" id="chRanking"><div class="clf-skel">랭킹을 불러오는 중…</div></div>
       </section>
@@ -400,6 +400,8 @@
         box.innerHTML = '<div class="empty-state">아직 쌓인 대화가 없어요. 첫 대화의 주인공이 되어 보세요.</div>';
         return;
       }
+      const note = document.getElementById('chRankNote');
+      if (note && r.total) note.textContent = `최근 7일 전체 ${fmtNum(r.total)}회`;
       box.innerHTML = rows.map((x, i) => {
         const c = charById(x.charId);
         const name = c ? c.name : (x.name || '캐릭터');
@@ -410,7 +412,7 @@
           <img src="${av}${APP().ASSET_V}" alt="" loading="lazy">
           <span class="clr-body">
             <span class="clr-name">${esc(name)} <em>${esc(role)}</em></span>
-            <span class="clr-line">이번 주 대화 <b>${fmtNum(x.messages)}</b>회${r.total ? ` · 전체 ${fmtNum(r.total)}회` : ''}</span>
+            <span class="clr-line">이번 주 대화 <b>${fmtNum(x.messages)}</b>회</span>
           </span>
           <span class="clr-go">대화하기</span>
         </a>`;
