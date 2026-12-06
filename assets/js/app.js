@@ -260,7 +260,7 @@
         ${D.SUB_BANNERS.map((b) => `<a class="hero-sub" href="${b.href}">
           <img src="assets/banners/${b.art}.svg${ASSET_V}" alt="${esc(b.title)}">
           <div class="hs-shade"></div>
-          <span class="hs-live">이벤트</span>
+          <span class="hs-live">${esc(b.tag || '이벤트')}</span>
           <div class="hs-copy">
             <div class="hs-kicker">사운드하트</div>
             <div class="hs-title">${esc(b.title)}</div>

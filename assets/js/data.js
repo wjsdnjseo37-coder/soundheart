@@ -197,8 +197,8 @@ window.SH_DATA = (() => {
     { art:'hero3', eyebrow:'신작 · 힐링 ASMR', title:'숲의 소리를 녹음하는 사람', desc:'아무것도 하지 않은 네 시간의 기록', work:'w18', tone:'mint' },
   ];
   const SUB_BANNERS = [
-    { art:'sub1', title:'출석체크 하고 코인 받기', desc:'매일 30코인 · 7일 연속 100코인', href:'#/attendance' },
-    { art:'sub2', title:'오늘의 추천 크리에이터', desc:'달빛서점 · 별밤낭독 외 10명', href:'#/creators' },
+    { art:'sub1', title:'출석체크 하고 코인 받기', desc:'매일 30코인 · 7일 연속 100코인', href:'#/attendance', tag:'이벤트' },
+    { art:'sub2', title:'오늘의 추천 크리에이터', desc:'달빛서점 · 별밤낭독 외 10명', href:'#/creators', tag:'추천' },
   ];
 
   const byId = (id) => WORKS.find((w) => w.id === id);
