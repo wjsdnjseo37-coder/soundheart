@@ -144,6 +144,12 @@
     $('#drawer').innerHTML = `
       <div class="drawer-head">
         <a class="brand" href="#/home" style="width:auto">
+          <svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <path d="M20 34s-12.5-7.6-12.5-16.2C7.5 12.6 11 9.5 15 9.5c2.2 0 4 1.1 5 2.7 1-1.6 2.8-2.7 5-2.7 4 0 7.5 3.1 7.5 8.3C32.5 26.4 20 34 20 34z" fill="#ff2d78"/>
+            <path d="M9 17.5v-2.2a11 11 0 0 1 22 0v2.2" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+            <rect x="6.6" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff"/>
+            <rect x="28.8" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff"/>
+          </svg>
           <span class="brand-name" style="font-size:17px">사운드<b>하트</b></span>
           <span class="brand-tag">전연령</span>
         </a>
@@ -1212,12 +1218,12 @@
         <div class="sm-shade"></div>
         <div class="sm-top">
           <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)}</span>
-          <button class="icon-btn" data-smclose style="color:#fff">${icon('close', 20)}</button>
+          <button class="icon-btn" data-smclose style="color:#fff" aria-label="쇼츠 닫기">${icon('close', 20)}</button>
         </div>
-        <button class="sm-bigplay" id="smPlay">${icon('play', 26)}</button>
+        <button class="sm-bigplay" id="smPlay" aria-label="쇼츠 재생">${icon('play', 26)}</button>
         <div class="sm-wave" id="smWave">${Array.from({ length: 28 }, () => '<i></i>').join('')}</div>
         <div class="sm-actions">
-          <button class="sm-act ${liked ? 'liked' : ''}" id="smLike"><span class="ic">${icon('heart', 18)}</span><span id="smLikeN">${fmtNum(w.likes % 1000 + (liked ? 1 : 0))}</span></button>
+          <button class="sm-act ${liked ? 'liked' : ''}" id="smLike"><span class="ic">${icon('heart', 18)}</span><span id="smLikeN">${fmtNum(Math.round(s.views * .013) + (liked ? 1 : 0))}</span></button>
           <a class="sm-act" href="#/play/${w.id}" data-smclose><span class="ic">${icon('play', 16)}</span><span>원작</span></a>
         </div>
         <div class="sm-copy">
@@ -1238,7 +1244,7 @@
       state.shortsLikes = on ? state.shortsLikes.filter((x) => x !== s.id) : [...state.shortsLikes, s.id];
       save();
       $('#smLike').classList.toggle('liked', !on);
-      $('#smLikeN').textContent = fmtNum(w.likes % 1000 + (!on ? 1 : 0));
+      $('#smLikeN').textContent = fmtNum(Math.round(s.views * .013) + (!on ? 1 : 0));
       toast(on ? '좋아요를 취소했어요' : '좋아요를 눌렀어요');
     });
     async function toggleShort() {
