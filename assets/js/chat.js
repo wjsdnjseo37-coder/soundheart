@@ -355,6 +355,10 @@
       <section class="cl-sec" id="clRank">
         ${hpHead('대화 랭킹 TOP 5', '', 'DB에 쌓인 실제 대화 수 기준', '🔥')}
         <div class="cl-list">${rank.map((c, i) => charRowHTML(c, i + 1)).join('')}</div>
+        <div class="hp-head" style="margin:16px 0 8px">
+          <div><h2 style="font-size:13px">이번 주 실제 대화 랭킹</h2><div class="sub" id="chRankNote">최근 7일 DB 집계</div></div>
+        </div>
+        <div class="ch-live-list cl-live" id="chRanking"><div class="clf-skel">랭킹을 불러오는 중…</div></div>
       </section>
 
       <section class="cl-sec" id="clSale">
