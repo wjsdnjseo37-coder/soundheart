@@ -47,11 +47,14 @@
     const c = S.chat;
     const d = DEF();
     for (const k in d) {
+      if (k === 'settings') continue;
       if (c[k] === undefined) c[k] = d[k];
-      else if (k === 'settings') c[k] = Object.assign({}, d.settings, c[k]);
       else if (Array.isArray(d[k]) && !Array.isArray(c[k])) c[k] = d[k];
       else if (typeof d[k] === 'object' && !Array.isArray(d[k]) && (typeof c[k] !== 'object' || c[k] === null)) c[k] = d[k];
     }
+    // 설정 객체는 참조를 유지해야 토글 상태가 저장된다
+    if (typeof c.settings !== 'object' || c.settings === null) c.settings = {};
+    for (const k in d.settings) if (c.settings[k] === undefined) c.settings[k] = d.settings[k];
     return c;
   }
   const save = () => APP().save();
