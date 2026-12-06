@@ -191,19 +191,53 @@ window.SH_DATA = (() => {
     { id:5, title:'전연령 서비스 운영 정책 안내', date:'2026.11.01', isNew:false, body:'사운드하트는 모든 연령이 편안하게 즐길 수 있는 건전한 ASMR·오디오툰·보이스 드라마 플랫폼입니다.\n\n선정적이거나 연령 제한이 필요한 콘텐츠는 게시하지 않으며, 모든 작품은 가족이 함께 들어도 괜찮은 내용으로 구성됩니다.' },
   ];
 
+  /* 메인 히어로 — hearheart 모바일처럼 큰 일러스트 + 짧은 카피 + 페이지 표시 */
   const HERO = [
-    { art:'hero1', eyebrow:'잠들기 전 10분', title:'별과 함께 듣는 오디오툰', desc:'오늘 밤, 목소리 하나로 하루를 정리해 보세요.', work:'w14', tone:'pink' },
-    { art:'hero2', eyebrow:'주간 인기 1위', title:'바다가 들리는 방', desc:'파도 소리와 함께 천천히 잠이 드는 30분', work:'w07', tone:'blue' },
-    { art:'hero3', eyebrow:'신작 · 힐링 ASMR', title:'숲의 소리를 녹음하는 사람', desc:'아무것도 하지 않은 네 시간의 기록', work:'w18', tone:'mint' },
+    { art:'hero-asmr', eyebrow:'캐릭터가 살아있는', title:'목소리로 시작하는\n오늘의 밤', desc:'처음 만나는 몰입감, 오직 사운드하트에서.', work:'w14', cta:'지금 듣기', tone:'violet' },
+    { art:'hero-romance', eyebrow:'설레는 로맨스 오디오툰', title:'우산 하나에 담긴\n우리의 하루', desc:'빗소리 사이로 들리는, 아주 가까운 목소리.', work:'w06', cta:'이어 듣기', tone:'pink' },
+    { art:'hero-fantasy', eyebrow:'별을 심는 판타지', title:'밤하늘에 심은\n작은 별 하나', desc:'잠들기 전 10분, 아주 느린 판타지.', work:'w02', cta:'들어 보기', tone:'night' },
   ];
   const SUB_BANNERS = [
-    { art:'sub1', title:'출석체크 하고 코인 받기', desc:'매일 30코인 · 7일 연속 100코인', href:'#/attendance', tag:'이벤트' },
-    { art:'sub2', title:'오늘의 추천 크리에이터', desc:'달빛서점 · 별밤낭독 외 10명', href:'#/creators', tag:'추천' },
+    { art:'hero-asmr', title:'출석체크 하고 코인 받기', desc:'매일 30코인 · 7일 연속 100코인', href:'#/attendance', tag:'이벤트' },
+    { art:'hero-romance', title:'오늘의 추천 크리에이터', desc:'달빛서점 · 별밤낭독 외 10명', href:'#/creators', tag:'추천' },
   ];
+
+  /* 히어로 아래 플레이리스트 선택 버튼 */
+  const PLAYLISTS = [
+    { id:'sleep', label:'잠들기 전', icon:'🌙', q:'힐링' },
+    { id:'commute', label:'출근길', icon:'🎧', q:'일상' },
+    { id:'romance', label:'설레고 싶을 때', icon:'💌', q:'로맨스' },
+    { id:'focus', label:'집중할 때', icon:'🕯', q:'ASMR' },
+  ];
+
+  /* 회원님의 실시간 리뷰 */
+  const REVIEWS = [
+    { user:'달빛산책자', work:'w07', stars:5, ago:'방금 전', text:'파도 소리 키우고 눈 감았더니 5분 만에 잠들었어요.', owned:true },
+    { user:'밤의독서가', work:'w01', stars:5, ago:'2분 전', text:'빗소리랑 책장 넘기는 소리 조합이 진짜 최고예요.', owned:true },
+    { user:'초코라떼', work:'w06', stars:4, ago:'4분 전', text:'우산 챙기는 장면에서 심장이 내려앉았습니다.', owned:true },
+    { user:'새벽세시', work:'w03', stars:5, ago:'6분 전', text:'새벽 라디오는 이걸로만 들어요. 목소리가 참 좋아요.', owned:true },
+    { user:'고양이집사', work:'w09', stars:5, ago:'8분 전', text:'골골송 들으려고 매일 켜는 중. 고양이도 같이 잡니다.', owned:false },
+    { user:'페이지터너', work:'w05', stars:5, ago:'12분 전', text:'도서관 배경음이 너무 좋아서 소장했어요.', owned:true },
+    { user:'소곤소곤', work:'w02', stars:4, ago:'15분 전', text:'별 심는 설정이 따뜻해서 몇 번이고 다시 들었어요.', owned:true },
+    { user:'라디오키드', work:'w21', stars:5, ago:'20분 전', text:'은하수 기차 타고 여행 다녀온 기분이에요.', owned:false },
+  ];
+
+  /* 취향 저격 AI 추천 — 작품 + 추천 이유 */
+  const AI_RECS = [
+    { work:'w14', reason:'최근 잠자리 콘텐츠를 오래 들었어요', tag:'수면' },
+    { work:'w16', reason:'‘판타지’ 취향과 잘 맞아요', tag:'판타지' },
+    { work:'w17', reason:'서점 배경 작품을 좋아하셨죠', tag:'로맨스' },
+    { work:'w18', reason:'힐링 ASMR를 자주 찾으세요', tag:'힐링' },
+    { work:'w23', reason:'새벽 시간대에 많이 들으셨어요', tag:'일상' },
+    { work:'w24', reason:'따뜻한 동화 분위기를 좋아하세요', tag:'동화' },
+  ];
+
+  const KEYWORDS = ['힐링','로맨스','판타지','미스터리','일상','잠자리','빗소리','고양이','별','서점','새벽','카페'];
 
   const byId = (id) => WORKS.find((w) => w.id === id);
   const creatorById = (id) => CREATORS.find((c) => c.id === id);
   const genreById = (id) => GENRES.find((g) => g.id === id);
 
-  return { GENRES, WORKS, CREATORS, SHORTS, NOTICES, HERO, SUB_BANNERS, SCENE_LABEL, byId, creatorById, genreById };
+  return { GENRES, WORKS, CREATORS, SHORTS, NOTICES, HERO, SUB_BANNERS, PLAYLISTS, REVIEWS, AI_RECS, KEYWORDS,
+           SCENE_LABEL, byId, creatorById, genreById };
 })();

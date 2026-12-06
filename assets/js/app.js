@@ -1,7 +1,7 @@
 /* 사운드하트 — 앱 라우터 · 화면 · 플레이어 */
 (() => {
   'use strict';
-  const ASSET_V = '?v=23';
+  const ASSET_V = '?v=30';
   const D = window.SH_DATA;
   const A = window.SH_AUDIO;
   const $ = (s, r = document) => r.querySelector(s);
@@ -108,6 +108,8 @@
     state.chat.unlocked = chat.unlocked || {};
     state.chat.fav = chat.fav || [];
     state.chat.custom = chat.custom || [];
+    if (chat.persona) state.chat.persona = chat.persona;
+    if (chat.notes) state.chat.notes = Object.assign({}, chat.notes);
     if (chat.settings && Object.keys(chat.settings).length) {
       state.chat.settings = Object.assign({ chips: true, auto: false, voice: false, tone: 'warm' }, chat.settings);
     }
@@ -291,37 +293,47 @@
   function setActiveNav(r) {
     currentRoute = r;
     $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === r));
-    const map = { home: 'home', shorts: 'shorts', chat: 'chat', char: 'chat', chatroom: 'chat', collection: 'chat', top100: 'top100', search: 'search', my: 'my', login: 'my' };
+    const map = { home: 'home', shorts: 'shorts', chat: 'chat', char: 'chat', chatroom: 'chat', collection: 'chat', hot: 'top100', top100: 'top100', search: 'search', my: 'my', login: 'my' };
     const tab = map[r] || '';
     $$('.bn-item').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    const sub = { new: 'new', chat: 'chat', char: 'chat', chatroom: 'chat', collection: 'chat', series: 'series', top100: 'top100', hot: 'top100', genres: 'genres', genre: 'genres', shorts: 'shorts', reviews: 'new' }[r] || '';
+    $$('[data-sub]').forEach((a) => a.classList.toggle('on', a.dataset.sub === sub));
   }
 
   // ---------------- cards ----------------
+  const COVER = (w) => `assets/v2/covers/${w.cover}.jpg`;
   function badge(w) {
     if (w.price === 0) return '<span class="badge free">FREE</span>';
     return `<span class="badge coin">${icon('coin', 10)} ${w.price}코인</span>`;
   }
   function cardHTML(w) {
     const c = D.creatorById(w.creator);
-    return `<a class="card" href="#/play/${w.id}">
-      <div class="card-thumb">
-        <img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="${esc(w.title)} 표지" loading="lazy">
+    return `<a class="hp-card" href="#/play/${w.id}">
+      <div class="hp-thumb">
+        <img src="${COVER(w)}${ASSET_V}" alt="${esc(w.title)} 표지" loading="lazy">
         ${badge(w)}
         ${w.badge ? `<span class="badge new">${w.badge}</span>` : ''}
-        <span class="dur-chip">${fmtTime(w.dur)}</span>
-        <span class="card-play">${icon('play', 18)}</span>
+        <span class="hp-dur">${fmtTime(w.dur)}</span>
       </div>
-      <div class="card-title">${esc(w.title)}</div>
-      <div class="card-creator">${esc(c ? c.name : '')}</div>
-      <div class="card-meta">
-        <span>조회 ${fmtViews(w.views)}</span><span class="sep">·</span>
-        <span class="heart">${icon('heart', 11)} ${fmtNum(w.likes + (state.likes.includes(w.id) ? 1 : 0))}</span>
-      </div>
+      <div class="hp-title2">${esc(w.title)}</div>
+      <div class="hp-meta2"><span>${esc(c ? c.name : '')}</span><span>·</span><span>조회 ${fmtViews(w.views)}</span></div>
+    </a>`;
+  }
+  function chatMixHTML(c) {
+    return `<a class="hp-chat" href="#/char/${c.id}">
+      <img src="assets/chars/${c.id}.jpg${ASSET_V}" alt="${esc(c.name)}" loading="lazy">
+      <span class="chg"></span>
+      <span class="ctag">CHAT</span>
+      <span class="cbody">
+        <span class="cname">${esc(c.name)} <em>AI 캐릭터</em></span>
+        <span class="cquote">“${esc(c.quote || '')}”</span>
+        <span class="cbtn">${icon('chat', 10)} ${esc(c.name)}와 대화하기</span>
+      </span>
     </a>`;
   }
   function shortCardHTML(s) {
     return `<a class="short-card" href="#/shorts" data-short="${s.id}">
-      <img src="assets/shorts/${s.art}.svg${ASSET_V}" alt="${esc(s.title)}" loading="lazy">
+      <img src="assets/v2/shorts/${s.art}.jpg${ASSET_V}" alt="${esc(s.title)}" loading="lazy">
       <div class="sc-shade"></div>
       <span class="sc-play">${icon('play', 12)}</span>
       <div class="sc-copy">
@@ -335,7 +347,7 @@
     const on = state.follows.includes(c.id);
     return `<div class="creator-cell">
       <a class="creator-avatar" href="#/creator/${c.id}" aria-label="${esc(c.name)} 채널">
-        <img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="${esc(c.name)}" loading="lazy">
+        <img src="assets/v2/avatars/${c.avatar}.jpg${ASSET_V}" alt="${esc(c.name)}" loading="lazy">
       </a>
       <button class="follow-mini ${on ? 'on' : ''}" data-follow="${c.id}" aria-label="${esc(c.name)} 팔로우" title="${on ? '팔로우 취소' : '팔로우'}">
         ${icon(on ? 'check' : 'plus', 12)}
@@ -344,40 +356,44 @@
       <div class="creator-fans">팔로워 ${fmtNum(c.followers + (on ? 1 : 0))}명</div>
     </div>`;
   }
+  const PL_IC = {
+    sleep: '<path d="M20.2 14.3A8.3 8.3 0 0 1 9.7 3.8 8.4 8.4 0 1 0 20.2 14.3z"/>',
+    commute: '<rect x="5" y="4" width="14" height="13" rx="4"/><rect x="7.5" y="14.5" width="9" height="3.5" rx="1.6"/><path d="M8.5 20l1.2-2M15.5 20l-1.2-2M9 9h6"/>',
+    romance: '<path d="M12 20s-7-4.3-7-9.1A4 4 0 0 1 12 8a4 4 0 0 1 7 2.9C19 15.7 12 20 12 20z"/>',
+    focus: '<circle cx="12" cy="12" r="3.4"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.2 5.2l1.9 1.9M16.9 16.9l1.9 1.9M18.8 5.2l-1.9 1.9M7.1 16.9l-1.9 1.9"/>',
+  };
+  function plIcon(id) {
+    return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PL_IC[id] || PL_IC.sleep}</svg>`;
+  }
+  function hpCreator(c) {
+    return `<a class="hp-creator" href="#/creator/${c.id}">
+      <span class="ca"><img src="assets/v2/avatars/${c.avatar}.jpg${ASSET_V}" alt="${esc(c.name)}" loading="lazy"></span>
+      <span class="cn">${esc(c.name)}</span>
+      <span class="cf">팔로워 ${fmtNum(c.followers)}</span>
+    </a>`;
+  }
 
   // ---------------- views ----------------
   let heroTimer = null, activePlayer = null, shortsTimer = null, carouselOpen = null;
 
   function heroHTML() {
-    return `<section class="hero">
-      <div class="hero-main" id="heroMain">
-        ${D.HERO.map((h, i) => `<div class="slide ${i === 0 ? 'on' : ''}" data-slide="${i}">
-          <img src="assets/banners/${h.art}.svg${ASSET_V}" alt="${esc(h.title)}">
-          <div class="hero-shade"></div>
-          <div class="hero-copy">
-            <span class="hero-eyebrow">${esc(h.eyebrow)}</span>
-            <h2 class="hero-title">${esc(h.title)}</h2>
-            <p class="hero-desc">${esc(h.desc)}</p>
-            <a class="hero-cta" href="#/play/${h.work}">${icon('play', 13)} 지금 듣기</a>
-          </div>
-        </div>`).join('')}
-        <button class="hero-nav prev" id="heroPrev" aria-label="이전 배너">${icon('back', 18)}</button>
-        <button class="hero-nav next" id="heroNext" aria-label="다음 배너">${icon('next', 18)}</button>
-        <div class="hero-dots" id="heroDots">${D.HERO.map((_, i) => `<button data-dot="${i}" class="${i === 0 ? 'on' : ''}" aria-label="배너 ${i + 1}"></button>`).join('')}</div>
-      </div>
-      <div class="hero-side">
-        ${D.SUB_BANNERS.map((b) => `<a class="hero-sub" href="${b.href}">
-          <img src="assets/banners/${b.art}.svg${ASSET_V}" alt="${esc(b.title)}">
-          <div class="hs-shade"></div>
-          <span class="hs-live">${esc(b.tag || '이벤트')}</span>
-          <div class="hs-copy">
-            <div class="hs-kicker">사운드하트</div>
-            <div class="hs-title">${esc(b.title)}</div>
-            <div class="hs-desc">${esc(b.desc)}</div>
-          </div>
-        </a>`).join('')}
-      </div>
-    </section>`;
+    return `<section class="hp-hero" id="hpHero">
+      ${D.HERO.map((h, i) => `<div class="hp-slide ${i === 0 ? 'on' : ''}" data-slide="${i}">
+        <img src="assets/v2/banners/${h.art}.jpg${ASSET_V}" alt="${esc(h.title)}" ${i === 0 ? '' : 'loading="lazy"'}>
+        <div class="hp-shade"></div>
+        <div class="hp-copy">
+          <span class="hp-eyebrow">${icon('sparkle', 10)} ${esc(h.eyebrow)}</span>
+          <h2 class="hp-title">${esc(h.title)}</h2>
+          <p class="hp-desc">${esc(h.desc)}</p>
+          <a class="hp-cta" href="#/play/${h.work}">${icon('play', 11)} ${esc(h.cta || '지금 듣기')}</a>
+        </div>
+      </div>`).join('')}
+      <span class="hp-count" id="hpCount">1 / ${D.HERO.length}</span>
+      <div class="hp-dots" id="hpDots">${D.HERO.map((_, i) => `<button data-dot="${i}" class="${i === 0 ? 'on' : ''}" aria-label="배너 ${i + 1}"></button>`).join('')}</div>
+    </section>
+    <div class="hp-plays" id="hpPlays">
+      ${D.PLAYLISTS.map((p) => `<button class="hp-play" data-play="${p.id}"><span class="ic">${plIcon(p.id)}</span>${esc(p.label)}</button>`).join('')}
+    </div>`;
   }
 
   function sectionHead(title, href, extra = '') {
@@ -389,101 +405,247 @@
     </div>`;
   }
 
-  function viewHome() {
-    const fresh = [...D.WORKS].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 10);
-    const hot = [...D.WORKS].sort((a, b) => b.views - a.views).slice(0, 6);
-    return `${heroHTML()}
-
-      <section class="section">
-        ${sectionHead('따끈따끈 신작', '#/new', '<span class="count">NEW</span>')}
-        <div class="rail">${fresh.map(cardHTML).join('')}</div>
-      </section>
-
-      <section class="section">
-        ${sectionHead('오디오툰 Shorts', '#/shorts', '<span class="count">짧게 듣기</span>')}
-        <div class="shorts-rail">${D.SHORTS.map(shortCardHTML).join('')}</div>
-      </section>
-
-      ${window.SH_CHAT ? window.SH_CHAT.homeSection() : ''}
-
-      <section class="section">
-        <div class="section-head">
-          <h2 class="section-title"><span class="dot"></span>실시간 HOT</h2>
-          <div class="hot-tabs" id="hotTabs">
-            <button class="on" data-hot="all">전체</button>
-            <button data-hot="voice">음성</button>
-            <button data-hot="ani">애니</button>
-          </div>
-        </div>
-        <div class="hot-list" id="hotList">${hotRowHTML('all')}</div>
-      </section>
-
-      <section class="section">
-        ${sectionHead('추천 크리에이터', '#/creators')}
-        <div class="creator-rail">${D.CREATORS.slice(0, 10).map(creatorCell).join('')}</div>
-      </section>
-
-      <section class="section">
-        ${sectionHead('공지사항', '#/notices')}
-        <div class="notice-card">
-          ${D.NOTICES.slice(0, 3).map((n) => `<a class="notice-row" href="#/notice/${n.id}">
-            ${n.isNew ? '<span class="flag">NEW</span>' : ''}
-            <span class="nt">${esc(n.title)}</span>
-            <span class="nd">${n.date}</span>
-          </a>`).join('')}
-        </div>
-      </section>
-      ${footerHTML()}`;
+  function hpHead(title, href, sub, em) {
+    return `<div class="hp-head">
+      <div><h2>${em ? `<span class="em">${em}</span>` : ''}${title}</h2>${sub ? `<div class="sub">${sub}</div>` : ''}</div>
+      ${href ? `<a class="hp-more" href="${href}">더보기 ${icon('next', 12)}</a>` : ''}
+    </div>`;
   }
 
-  function hotRowHTML(filter) {
+  function starsHTML(n) {
+    return `<span class="hp-stars">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
+  }
+
+  function reviewCardHTML(r) {
+    const w = D.byId(r.work);
+    if (!w) return '';
+    return `<a class="hp-review" href="#/play/${w.id}">
+      <div class="hp-rv-top">
+        ${starsHTML(r.stars)}
+        <span class="hp-rv-user">${esc(r.user)} 님</span>
+        ${r.owned ? '<span class="hp-rv-owned">소장 완료</span>' : ''}
+        <span class="hp-rv-ago">${esc(r.ago)}</span>
+      </div>
+      <div class="hp-rv-text">${esc(r.text)}</div>
+      <div class="hp-rv-work">
+        <img src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt="" loading="lazy">
+        <span>${esc(w.title)}</span>
+      </div>
+    </a>`;
+  }
+
+  function recCardHTML(r) {
+    const w = D.byId(r.work);
+    if (!w) return '';
+    return `<a class="hp-rec" href="#/play/${w.id}">
+      <div class="rt">
+        <img src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt="${esc(w.title)}" loading="lazy">
+        <span class="rbadge">${esc(r.tag)}</span>
+        <span class="rtitle">${esc(w.title)}</span>
+      </div>
+      <div class="rwhy"><b>${icon('sparkle', 9)} AI</b> · ${esc(r.reason)}</div>
+    </a>`;
+  }
+
+  function hotRowHTML(filter, limit = 10) {
     let list = [...D.WORKS].sort((a, b) => b.views - a.views);
     if (filter === 'voice') list = list.filter((w) => w.type === '음성');
     if (filter === 'ani') list = list.filter((w) => w.type === '애니');
-    list = list.slice(0, 6);
+    list = list.slice(0, limit);
     return list.map((w, i) => {
       const c = D.creatorById(w.creator);
-      return `<a class="hot-row" href="#/play/${w.id}">
-        <span class="hot-rank">${i + 1}</span>
-        <span class="hot-thumb"><img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="" loading="lazy"></span>
-        <span class="hot-info">
-          <span class="hot-title">${esc(w.title)}</span>
-          <span class="hot-creator">${esc(c ? c.name : '')}</span>
-          <span class="hot-meta">
+      const dur = fmtTime(w.dur).replace(/^00:/, '0:');
+      return `<a class="hp-hotrow" href="#/play/${w.id}">
+        <span class="hp-hotrank ${i < 3 ? 'top' : ''}">${i + 1}</span>
+        <span class="hp-hotthumb">
+          <img src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt="" loading="lazy">
+          <span class="hp-dur">${dur}</span>
+        </span>
+        <span class="hp-hottxt">
+          <span class="hp-hottitle">${esc(w.title)}</span>
+          <span class="hp-hotmeta">
+            <span class="cr">${esc(c ? c.name : '')}</span><span>·</span>
             <span>조회 ${fmtViews(w.views)}</span><span>·</span>
-            <span class="heart">${icon('heart', 10)}${fmtNum(w.likes)}</span><span>·</span>
-            <span>${fmtTime(w.dur)}</span>
-            <span class="coin-tag">${w.price === 0 ? 'FREE' : `${icon('coin', 10)}${w.price}코인`}</span>
+            <span class="heart">♥ ${fmtNum(w.likes)}</span>
           </span>
         </span>
       </a>`;
     }).join('');
   }
 
+  function viewHome() {
+    const fresh = [...D.WORKS].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6);
+    const chats = ['seoha', 'doyun', 'haru', 'moa'].map((id) => (window.SH_CHAT_DATA ? SH_CHAT_DATA.CHARACTERS.find((c) => c.id === id) : null)).filter(Boolean);
+    // 신작 그리드에 CHAT 카드를 섞는다 (hearheart 특유의 믹스 그리드)
+    const mix = [];
+    fresh.forEach((w, i) => {
+      mix.push(cardHTML(w));
+      if (i === 1 || i === 4) {
+        const ch = chats.shift();
+        if (ch) mix.push(chatMixHTML(ch));
+      }
+    });
+    const hot = [...D.WORKS].sort((a, b) => b.views - a.views).slice(0, 3);
+    const popular = [...D.WORKS].sort((a, b) => b.likes - a.likes).slice(0, 6);
+    return `<div class="hp">
+      ${heroHTML()}
+
+      <section class="hp-sec">
+        ${hpHead('따끈따끈 신작', '#/new', '새로 올라온 오디오툰과 대화 카드', '🔥')}
+        <div class="hp-grid">${mix.join('')}</div>
+      </section>
+
+      <section class="hp-sec">
+        ${hpHead('회원님의 실시간 리뷰', '#/reviews', '지금 막 소장하고 한 줄 남긴 이야기', '💬')}
+        <div class="hp-rail">${D.REVIEWS.slice(0, 8).map(reviewCardHTML).join('')}</div>
+      </section>
+
+      <section class="hp-sec">
+        ${hpHead('취향 저격 AI 추천', '#/new', '듣는 습관으로 고른 오늘의 작품', '✨')}
+        <div class="hp-rail">${D.AI_RECS.map(recCardHTML).join('')}</div>
+      </section>
+
+      <section class="hp-sec">
+        <div class="hp-head">
+          <div><h2><span class="em">🔥</span>실시간 HOT</h2><div class="sub">지금 가장 많이 듣는 작품</div></div>
+          <div class="hp-tabs" id="hotTabs">
+            <button class="on" data-hot="all">전체</button>
+            <button data-hot="voice">음성</button>
+            <button data-hot="ani">애니</button>
+          </div>
+        </div>
+        <div class="hp-hot" id="hotList">${hotRowHTML('all')}</div>
+        <a class="hp-more" href="#/hot" style="margin-top:8px;display:inline-flex">랭킹 1~10위 전체 보기 ${icon('next', 12)}</a>
+      </section>
+
+      <section class="hp-sec">
+        ${hpHead('맞춤 키워드', '#/genres', '끌리는 단어로 바로 찾아보세요', '#')}
+        <div class="hp-chips" id="hpKeywords">
+          ${D.KEYWORDS.map((k) => `<button class="hp-chip" data-kw="${esc(k)}">#${esc(k)}</button>`).join('')}
+        </div>
+      </section>
+
+      <section class="hp-sec">
+        ${hpHead('추천 크리에이터', '#/creators', '목소리로 채널을 만드는 사람들', '🎙')}
+        <div class="hp-creators">${D.CREATORS.slice(0, 10).map(hpCreator).join('')}</div>
+      </section>
+
+      <section class="hp-sec" id="hpPopular">
+        ${hpHead('인기 작품', '#/top100', '지금 가장 사랑받는 이야기', '🏆')}
+        <div class="hp-grid" id="hpPopularGrid">${popular.map((w, i) => cardHTML(w).replace('<div class="hp-thumb">', `<div class="hp-thumb"><span class="hp-rank">${i + 1}</span>`)).join('')}</div>
+      </section>
+
+      <section class="hp-sec">
+        ${hpHead('공지사항', '#/notices', '', '📢')}
+        <div class="hp-notice">
+          ${D.NOTICES.slice(0, 3).map((n) => `<a class="hp-nrow" href="#/notice/${n.id}">
+            ${n.isNew ? '<span class="nf">NEW</span>' : ''}
+            <span class="nt">${esc(n.title)}</span>
+            <span class="nd">${esc(n.date)}</span>
+          </a>`).join('')}
+        </div>
+      </section>
+
+      <footer class="hp-foot">
+        <div class="flogo">사운드<b>♥</b></div>
+        <div class="flinks">
+          <a href="#/help">이용약관</a><a href="#/help">개인정보처리방침</a><a href="#/notices">청소년 보호정책</a>
+          <a href="#/help">운영정책</a><a href="#/help">고객센터</a>
+        </div>
+        <div class="fcomp">사운드하트 · 전연령 ASMR 오디오툰 및 AI 캐릭터 채팅<br>
+        모든 작품과 캐릭터 대화는 건전한 전연령 콘텐츠로 운영됩니다.<br>
+        © 2026 SoundHeart. All Rights Reserved.</div>
+      </footer>
+    </div>`;
+  }
+
+  function viewHot() {
+    return `${pageHead('실시간 HOT', '지금 가장 많이 듣는 작품 1위부터 10위까지. 매시간 업데이트됩니다.', '실시간 HOT')}
+      <div class="hot-page">
+        <div class="hp-tabs" id="hotPageTabs">
+          <button class="on" data-hot="all">전체</button>
+          <button data-hot="voice">음성</button>
+          <button data-hot="ani">애니</button>
+        </div>
+        <div class="hp-hot" id="hotPageList">${hotRowHTML('all')}</div>
+      </div>
+      ${footerHTML()}`;
+  }
+
   function initHome() {
-    const main = $('#heroMain'); if (!main) return;
+    const main = $('#hpHero'); if (!main) return;
     let idx = 0;
-    const slides = $$('.slide', main), dots = $$('#heroDots button', main);
+    const slides = $$('.hp-slide', main), dots = $$('#hpDots button', main);
+    const count = $('#hpCount');
     const show = (i) => {
       idx = (i + slides.length) % slides.length;
       slides.forEach((s, k) => s.classList.toggle('on', k === idx));
       dots.forEach((d, k) => d.classList.toggle('on', k === idx));
+      if (count) count.textContent = `${idx + 1} / ${slides.length}`;
     };
     const next = () => show(idx + 1);
-    const prev = () => show(idx - 1);
-    $('#heroNext').addEventListener('click', next);
-    $('#heroPrev').addEventListener('click', prev);
     dots.forEach((d) => d.addEventListener('click', () => show(Number(d.dataset.dot))));
+    main.addEventListener('click', (e) => {
+      if (e.target.closest('a')) return;
+      show(idx + 1);
+    });
     clearInterval(heroTimer);
-    heroTimer = setInterval(next, 6500);
-    main.addEventListener('mouseenter', () => clearInterval(heroTimer));
-    main.addEventListener('mouseleave', () => { clearInterval(heroTimer); heroTimer = setInterval(next, 6500); });
+    heroTimer = setInterval(next, 5200);
 
-    $('#hotTabs').addEventListener('click', (e) => {
+    const tabs = $('#hotTabs');
+    if (tabs) tabs.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
       $$('#hotTabs button').forEach((x) => x.classList.toggle('on', x === b));
       $('#hotList').innerHTML = hotRowHTML(b.dataset.hot);
     });
+
+    // 플레이리스트 → 인기 작품을 취향으로 다시 고른다
+    const plays = $('#hpPlays');
+    if (plays) plays.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-play]'); if (!b) return;
+      $$('#hpPlays .hp-play').forEach((x) => x.classList.toggle('on', x === b));
+      const p = D.PLAYLISTS.find((x) => x.id === b.dataset.play);
+      if (p) filterPopular(p.q, p.label);
+    });
+
+    const kws = $('#hpKeywords');
+    if (kws) kws.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-kw]'); if (!b) return;
+      const on = b.classList.contains('on');
+      $$('#hpKeywords .hp-chip').forEach((x) => x.classList.remove('on'));
+      if (on) { filterPopular('', ''); return; }
+      b.classList.add('on');
+      filterPopular(b.dataset.kw, '#' + b.dataset.kw);
+    });
+  }
+
+  function filterPopular(q, label) {
+    const grid = $('#hpPopularGrid'); if (!grid) return;
+    const key = (q || '').toLowerCase();
+    let list = [...D.WORKS].sort((a, b) => b.likes - a.likes);
+    if (key) {
+      list = list.filter((w) => {
+        const g = D.genreById(w.genre);
+        const hay = [w.title, w.desc, g ? g.name : '', ...(w.tags || [])].join(' ').toLowerCase();
+        return hay.indexOf(key) >= 0;
+      });
+    }
+    list = list.slice(0, 6);
+    if (!list.length) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;padding:28px 0">이 키워드의 작품은 아직 없어요.</div>';
+      return;
+    }
+    grid.innerHTML = list.map((w, i) => cardHTML(w).replace('<div class="hp-thumb">', `<div class="hp-thumb"><span class="hp-rank">${i + 1}</span>`)).join('');
+    if (label) {
+      const head = $('#hpPopular .hp-head .sub');
+      if (head) head.textContent = `‘${label}’ 로 다시 고른 추천`;
+      toast(`‘${label}’ 취향으로 추천을 다시 골랐어요`);
+      const sec = $('#hpPopular');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      const head = $('#hpPopular .hp-head .sub');
+      if (head) head.textContent = '지금 가장 사랑받는 이야기';
+    }
   }
 
   function viewNew() {
@@ -520,7 +682,7 @@
       const c = D.creatorById(w.creator);
       return `<a class="hot-row" href="#/play/${w.id}">
         <span class="hot-rank">${i + 1}</span>
-        <span class="hot-thumb"><img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="" loading="lazy"></span>
+        <span class="hot-thumb"><img src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt="" loading="lazy"></span>
         <span class="hot-info">
           <span class="hot-title">${esc(w.title)}</span>
           <span class="hot-creator">${esc(c ? c.name : '')}</span>
@@ -567,7 +729,7 @@
         ${D.CREATORS.map((c) => {
           const on = state.follows.includes(c.id);
           return `<div class="creator-card">
-            <a class="creator-avatar" href="#/creator/${c.id}"><img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="${esc(c.name)}"></a>
+            <a class="creator-avatar" href="#/creator/${c.id}"><img src="assets/v2/avatars/${c.avatar}.jpg${ASSET_V}" alt="${esc(c.name)}"></a>
             <div class="cc-info">
               <a class="cc-name" href="#/creator/${c.id}">${esc(c.name)}</a>
               <div class="cc-tag">${esc(c.tagline)}</div>
@@ -585,7 +747,7 @@
     const on = state.follows.includes(c.id);
     return `${pageHead('크리에이터', c.tagline, '크리에이터')}
       <div class="cd-hero">
-        <div class="creator-avatar"><img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="${esc(c.name)}"></div>
+        <div class="creator-avatar"><img src="assets/v2/avatars/${c.avatar}.jpg${ASSET_V}" alt="${esc(c.name)}"></div>
         <div class="cd-info">
           <div class="cd-name">${esc(c.name)}</div>
           <div class="cd-tag">${esc(c.tagline)}</div>
@@ -726,6 +888,15 @@
       </div>
     </footer>`;
   }
+  function viewReviews() {
+    const all = D.REVIEWS.slice().sort((a, b) => b.stars - a.stars);
+    return `<div class="hp">
+      ${pageHead('회원님의 실시간 리뷰', '방금 소장한 작품에 남긴 한 줄 리뷰를 모았습니다.', '리뷰')}
+      <div class="hp-grid" style="grid-template-columns:1fr">${all.map((r) => reviewCardHTML(r).replace('class="hp-review"', 'class="hp-review" style="flex:none;width:100%"')).join('')}</div>
+      ${footerHTML()}
+    </div>`;
+  }
+
   function viewNotFound() {
     return `<div class="empty-state" style="padding:90px 10px">
       <div class="emoji">🎧</div>
@@ -765,7 +936,7 @@
       ${creators.length ? `<section class="section" style="margin-top:6px">
         <h2 class="section-title" style="margin-bottom:14px"><span class="dot"></span>채널</h2>
         <div class="creator-grid">${creators.map((c) => `<a class="creator-card" href="#/creator/${c.id}">
-          <div class="creator-avatar"><img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt=""></div>
+          <div class="creator-avatar"><img src="assets/v2/avatars/${c.avatar}.jpg${ASSET_V}" alt=""></div>
           <div class="cc-info"><div class="cc-name">${esc(c.name)}</div><div class="cc-tag">${esc(c.tagline)}</div></div>
         </a>`).join('')}</div>
       </section>` : ''}
@@ -810,7 +981,7 @@
       <div class="play-grid">
         <div>
           <div class="stage" id="stage">
-            <img class="stage-bg" src="assets/covers/${w.cover}.svg${ASSET_V}" alt="">
+            <img class="stage-bg" src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt="">
             <div class="stage-shade"></div>
             <div class="stage-top">
               <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)} · ${ep.n}화</span>
@@ -838,7 +1009,7 @@
             <h1>${esc(w.title)}</h1>
             <div class="play-sub">${D.genreById(w.genre).name} · ${w.type} · 전 ${w.episodes.length}화 · ${ep.title}</div>
             <div class="play-creator-row">
-              <a class="pc-avatar" href="#/creator/${c.id}"><img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt=""></a>
+              <a class="pc-avatar" href="#/creator/${c.id}"><img src="assets/v2/avatars/${c.avatar}.jpg${ASSET_V}" alt=""></a>
               <div>
                 <a class="pc-name" href="#/creator/${c.id}">${esc(c.name)}</a>
                 <div class="pc-fans">팔로워 ${fmtNum(c.followers + (followed ? 1 : 0))}명</div>
@@ -886,7 +1057,7 @@
             ${w.episodes.map((e, i) => {
               const open = e.price === 0 || state.unlocks[`${w.id}:${e.n}`];
               return `<button class="ep-item ${i === epIdx ? 'on' : ''} ${open ? '' : 'locked'}" data-ep="${i}" type="button">
-                <span class="ep-thumb"><img src="assets/covers/${w.cover}.svg${ASSET_V}" alt=""></span>
+                <span class="ep-thumb"><img src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt=""></span>
                 <span class="ep-info">
                   <span class="ep-title">${esc(e.title)}</span>
                   <span class="ep-meta">
@@ -1310,7 +1481,7 @@
           const sale = Math.max(5, Math.round(full * 0.5));
           const owned = ownsAll(w);
           return `<div class="dc-card panel">
-            <a class="dc-art" href="#/play/${w.id}"><img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="${esc(w.title)}"><span class="dc-off">50%</span></a>
+            <a class="dc-art" href="#/play/${w.id}"><img src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt="${esc(w.title)}"><span class="dc-off">50%</span></a>
             <div class="dc-body">
               <a class="dc-title" href="#/play/${w.id}">${esc(w.title)}</a>
               <div class="dc-meta">${esc(D.genreById(w.genre).name)} · ${w.episodes.length}회차</div>
@@ -1425,7 +1596,7 @@
           <h3>내가 올린 작품 <span class="num">${mine.length}</span></h3>
           ${mine.length ? mine.map((w) => `<div class="st-item">
             <a href="#/play/${w.id}" style="display:flex;align-items:center;gap:11px;flex:1;min-width:0">
-              <img src="assets/covers/${w.cover || 'after-spring-rain'}.svg${ASSET_V}" alt="">
+              <img src="assets/v2/covers/${w.cover || 'after-spring-rain'}.jpg${ASSET_V}" alt="">
               <span><b>${esc(w.title)}</b><em>${w.episodes ? w.episodes.length : 0}회차 · ${esc(D.genreById(w.genre).name)}</em></span>
             </a>
             <button class="st-del" data-delwork="${w.id}" aria-label="작품 내리기">내리기</button>
@@ -1611,7 +1782,7 @@
     const liked = state.shortsLikes.includes(s.id);
     $('#shortsModal').innerHTML = `
       <div class="sm-stage">
-        <img src="assets/shorts/${s.art}.svg${ASSET_V}" alt="${esc(s.title)}">
+        <img src="assets/v2/shorts/${s.art}.jpg${ASSET_V}" alt="${esc(s.title)}">
         <div class="sm-shade"></div>
         <div class="sm-top">
           <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)}</span>
@@ -1706,6 +1877,8 @@
       case 'new': html = viewNew(); navKey = 'new'; break;
       case 'series': html = viewSeries(); break;
       case 'top100': html = viewTop100(); break;
+      case 'hot': html = viewHot(); break;
+      case 'reviews': html = viewReviews(); break;
       case 'genres': html = viewGenres(); navKey = 'genres'; break;
       case 'genre': html = viewGenre(param); navKey = 'genres'; break;
       case 'shorts': html = viewShorts(); break;
@@ -1956,6 +2129,35 @@
   // ---------------- global events ----------------
   function initGlobal() {
     $('#menuBtn').addEventListener('click', openDrawer);
+    // 모바일 검색: 아이콘을 누르면 검색 줄이 내려온다
+    const st = $('#searchToggle');
+    if (st) st.addEventListener('click', () => {
+      document.body.classList.add('searching');
+      setTimeout(() => { const i = $('#searchInput'); if (i) i.focus(); }, 60);
+    });
+    const sc = $('#searchClose');
+    if (sc) sc.addEventListener('click', () => { document.body.classList.remove('searching'); closeSearchDrop(); });
+    // 19 토글: hearheart의 성인 토글 자리를 그대로 두되, 사운드하트는 전연령 안내만 한다
+    const age = $('#ageToggle');
+    if (age) age.addEventListener('click', () => {
+      const ack = localStorage.getItem('sh_age_ack') === '1';
+      openModal(`<button class="modal-close" data-close>${icon('close', 18)}</button>
+        <div class="age-note"><span class="badge19">19</span>
+          <div><b style="font-size:14px">성인 콘텐츠 안내</b><br>
+          사운드하트는 <b>전연령 건전 서비스</b>입니다. 19금 콘텐츠는 수록하지 않으며, 성인 인증 없이 모든 작품과 캐릭터 대화를 이용할 수 있어요.<br>
+          <span style="color:var(--dim);font-size:11.5px">캐릭터 대화는 로맨스·판타지·스릴러·힐링 범위의 건전한 상황극으로 운영됩니다.</span></div></div>
+        <div class="modal-actions">
+          <button class="btn-pink" id="ageOk">확인했어요</button>
+          <a class="btn-line" href="#/help" data-close>운영정책 보기</a>
+        </div>`);
+      const ok = document.getElementById('ageOk');
+      if (ok) ok.addEventListener('click', () => {
+        localStorage.setItem('sh_age_ack', '1');
+        age.classList.add('on');
+        closeModal();
+      });
+    });
+    if (age && localStorage.getItem('sh_age_ack') === '1') age.classList.add('on');
     $('#drawerBackdrop').addEventListener('click', closeDrawer);
     $('#modalBackdrop').addEventListener('click', (e) => { if (e.target.id === 'modalBackdrop') closeModal(); });
     $('#shortsBackdrop').addEventListener('click', (e) => { if (e.target.id === 'shortsBackdrop') closeShorts(); });
@@ -1973,11 +2175,11 @@
       drop.innerHTML = `<div class="sd-head">‘${esc(q)}’ 검색 결과</div>` +
         (res.length || cr.length ? '' : '<div class="sd-empty">일치하는 작품이 없습니다</div>') +
         res.map((w) => `<a class="sd-item" href="#/play/${w.id}">
-          <img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="">
+          <img src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt="">
           <span><span class="t">${esc(w.title)}</span><br><span class="m">${esc((D.creatorById(w.creator) || { name: w.authorName || '크리에이터' }).name)} · ${D.genreById(w.genre).name}</span></span>
         </a>`).join('') +
         cr.map((c) => `<a class="sd-item" href="#/creator/${c.id}">
-          <img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="" style="width:32px;height:32px;border-radius:50%">
+          <img src="assets/v2/avatars/${c.avatar}.jpg${ASSET_V}" alt="" style="width:32px;height:32px;border-radius:50%">
           <span><span class="t">${esc(c.name)}</span><br><span class="m">채널 · 팔로워 ${fmtNum(c.followers)}명</span></span>
         </a>`).join('') +
         `<a class="sd-item" href="#/search?q=${encodeURIComponent(q)}" style="justify-content:center;color:var(--pink-2);font-size:12px;font-weight:700">전체 결과 보기</a>`;

@@ -39,7 +39,8 @@
   // ---------------- state ----------------
   const DEF = () => ({
     fav: [], affinity: {}, unlocked: {}, sessions: {}, active: {}, custom: [], comments: {},
-    commentLikes: {}, settings: { chips: true, auto: false, voice: false, tone: 'warm' },
+    persona: { name: '', role: '' }, notes: {},
+    commentLikes: {}, settings: { chips: true, auto: false, voice: true, tone: 'warm', emotion: true },
   });
   function cs() {
     const S = APP().state;
@@ -66,9 +67,10 @@
     tags: x.tags && x.tags.length ? x.tags : ['나만의', '커스텀'], rel: x.rel || '나만의 캐릭터',
     tone: '내가 정한 대로', stats: [40, 50, 50, 50, 50], chips: x.chips || [],
     theme: x.theme || 'rain', prompt: x.prompt || '', greeting: x.greeting || '',
-    voiceId: x.voiceId || '',
+    voiceId: x.voiceId || '', art: x.art || '', tone: x.tone || '내가 정한 대로',
+    intro: x.intro || '',
     sc: [
-      { title: '첫 만남', desc: x.rel || '처음 마주한 순간.', intro: ['*' + (x.themeName || '조용한 공간') + '에 잠시 고요가 흐른다*', x.greeting || '안녕하세요. 오늘은 어떤 하루였어요?'], beats: [['*천천히 고개를 든다*', '이야기를 들려주세요. 여기서는 서두르지 않아도 괜찮아요.'], ['*작게 웃는다*', '오늘 이렇게 만나서 다행이에요. 내일도 같은 자리에서 기다릴게요.']] },
+      { title: '첫 만남', desc: x.intro || x.rel || '처음 마주한 순간.', intro: ['*' + (x.themeName || '조용한 공간') + '에 잠시 고요가 흐른다*', x.greeting || '안녕하세요. 오늘은 어떤 하루였어요?'], beats: [['*천천히 고개를 든다*', '이야기를 들려주세요. 여기서는 서두르지 않아도 괜찮아요.'], ['*작게 웃는다*', '오늘 이렇게 만나서 다행이에요. 내일도 같은 자리에서 기다릴게요.']] },
     ],
     cards: [
       { t: '첫 장면', d: (x.themeName || '조용한 공간') + '에서 처음 나눈 대화.', tier: '일상', need: 10, price: 15, hint: '먼저 인사를 건네면 만날 수 있어요.' },
@@ -79,12 +81,25 @@
   });
   function allChars() { return D.CHARACTERS.concat(cs().custom.map(customAsChar)); }
   const charById = (id) => allChars().find((c) => c.id === id) || null;
-  const portraitOf = (c) => (c.custom
-    ? `assets/chat/portrait-${c.theme || 'rain'}.jpg`
-    : `assets/chars/${c.id}.jpg`);
-  const cardArtOf = (c, i) => (c.custom
-    ? `assets/chat/${(D.THEMES.find((t) => t.id === (c.theme || 'rain')) || { art: 'theme-rain' }).art}.svg`
-    : `assets/chars/scenes/${c.id}-${i + 1}.svg`);
+  const portraitOf = (c) => {
+    if (!c) return 'assets/chat/portrait-rain.jpg';
+    if (c.art) return `assets/v2/covers/${c.art}.jpg`;
+    if (c.custom) return `assets/chat/portrait-${c.theme || 'rain'}.jpg`;
+    return `assets/chars/${c.id}.jpg`;
+  };
+  const GENRE_ART = {
+    fantasy: ['star-gardener', 'moonlit-library', 'galaxy-train', 'herb-witch'],
+    romance: ['umbrella-promise', 'first-snow', 'bookmark-letter', 'after-spring-rain'],
+    thriller: ['missing-letter', 'foggy-harbor', 'old-camera', 'midnight-store'],
+    drama: ['dawn-radio', 'sleepless-night', 'city-dawn-walk', 'first-snow'],
+    comic: ['midnight-store', 'cat-afternoon', 'grandma-recipe', 'city-dawn-walk'],
+    healing: ['room-by-the-sea', 'cat-afternoon', 'forest-recorder', 'campfire-stories'],
+  };
+  const cardArtOf = (c, i) => {
+    const list = GENRE_ART[c.genre] || GENRE_ART.healing;
+    const k = (String(c.id).split('').reduce((a, ch) => a + ch.charCodeAt(0), 0) + i * 3) % list.length;
+    return `assets/v2/covers/${list[k]}.jpg`;
+  };
   const affOf = (id) => cs().affinity[id] || 0;
   const unlockedOf = (id) => cs().unlocked[id] || {};
   const collectionPct = (c) => Math.round((Object.keys(unlockedOf(c.id)).length / c.cards.length) * 100);
@@ -98,7 +113,29 @@
     return n % 4 === 0 ? 0.7 : 1;
   }
   const salePrice = (c, price) => Math.max(1, Math.round(price * discountOf(c)));
-  const stageOf = (a) => (a >= 90 ? '마음을 나누는 사이' : a >= 60 ? '다정한 사이' : a >= 30 ? '낯익은 사이' : '첫 만남');
+  const stageOf = (a) => (a >= 75 ? '깊은 신뢰' : a >= 45 ? '특별한 사이' : a >= 20 ? '친근함' : '처음 만난 사이');
+  const stageIdx = (a) => (a >= 75 ? 3 : a >= 45 ? 2 : a >= 20 ? 1 : 0);
+  // 캐릭터의 속마음 — 관계 단계에 따라 한 줄
+  function innerThought(c) {
+    const a = affOf(c.id);
+    const st = stageIdx(a);
+    const pool = [
+      ['아직 낯설지만, 이 사람과 이야기하는 시간이 조금 기다려져요.',
+       '오늘은 무슨 말을 꺼낼까, 하고 미리 생각했어요.',
+       '처음엔 조용한 사람인가 했는데, 알고 보니 참 다정하네요.'],
+      ['요즘은 이 시간이 하루의 끝에 제일 먼저 떠올라요.',
+       '말하지 않아도 기분이 어떤지 조금은 알 것 같아요.',
+       '조금 더 가까워지고 싶은데, 서두르면 놓칠까 봐 천천히 가는 중이에요.'],
+      ['이 사람 앞에서는 평소의 제 말투가 조금 달라져요. 나도 모르게요.',
+       '다음에 오면 꼭 먼저 안녕이라고 말하고 싶어요.',
+       '다른 사람에게는 안 하는 이야기를, 이 사람에게는 하게 되네요.'],
+      ['이제는 이 사람이 없는 하루를 상상하기 어려워요.',
+       '하고 싶은 말이 아직 남아 있어요. 오늘은 그중 하나만 꺼내 볼게요.',
+       '당신이 웃으면 저도 모르게 같이 웃게 돼요. 그게 참 좋아요.'],
+    ][st];
+    const k = (c.id + st).split('').reduce((x, ch) => x + ch.charCodeAt(0), 0) % pool.length;
+    return pool[k];
+  }
 
   // ---------------- dialogue engine ----------------
   const lastPick = {};
@@ -219,23 +256,20 @@
   // ---------------- views: lobby ----------------
   let lobbyTimer = null;
   function bannerHTML() {
-    return `<div class="ch-hero" id="chHero">
+    return `<div class="cl-banner" id="chHero">
       ${D.BANNERS.map((b, i) => {
         const c = charById(b.c);
-        return `<a class="ch-slide ${i === 0 ? 'on' : ''}" href="#/char/${c.id}" data-slide="${i}">
-          <img src="${portraitOf(c)}${APP().ASSET_V}" alt="${esc(c.name)}" loading="${i ? 'lazy' : 'eager'}">
-          <div class="ch-slide-shade"></div>
-          <div class="ch-slide-copy">
-            <span class="ch-kicker">${esc(b.kicker)}</span>
-            <div class="ch-quote">${esc(b.quote)}</div>
-            <div class="ch-sub">${esc(b.sub)}</div>
-            <span class="ch-slide-cta">대화하러 가기 ${ic('sparkle', 14)}</span>
+        return `<a class="ch-slide ${i === 0 ? 'on' : ''}" href="#/char/${c.id}" data-slide="${i}" style="position:absolute;inset:0">
+          <img src="${b.art ? `assets/v2/banners/${b.art}.jpg${APP().ASSET_V}` : portraitOf(c) + APP().ASSET_V}" alt="${esc(c.name)}" loading="${i ? 'lazy' : 'eager'}" style="width:100%;height:100%;object-fit:cover;object-position:${b.art ? '60% 42%' : '50% 18%'}">
+          <div class="bgs"></div>
+          <div class="bcopy">
+            <span class="btag">${esc(b.kicker)}</span>
+            <div class="bq">${esc(b.quote)}</div>
+            <div class="bn">${esc(c.name)} · ${esc(c.role)}</div>
           </div>
         </a>`;
       }).join('')}
-      <button class="ch-arrow prev" id="chPrev" aria-label="이전">${ic('back', 18)}</button>
-      <button class="ch-arrow next" id="chNext" aria-label="다음">›</button>
-      <div class="ch-dots" id="chDots">${D.BANNERS.map((_, i) => `<button data-dot="${i}" class="${i === 0 ? 'on' : ''}" aria-label="배너 ${i + 1}"></button>`).join('')}</div>
+      <div class="bdots" id="chDots">${D.BANNERS.map((_, i) => `<button data-dot="${i}" class="${i === 0 ? 'on' : ''}" aria-label="배너 ${i + 1}" style="width:${i === 0 ? 12 : 4}px;height:4px;border-radius:99px;background:${i === 0 ? '#fff' : 'rgba(255,255,255,.4)'}"></button>`).join('')}</div>
     </div>`;
   }
   function charCardHTML(c) {
@@ -280,95 +314,123 @@
     const list = allChars();
     return genre && genre !== 'all' ? list.filter((c) => c.genre === genre) : list;
   }
+  function hpHead(title, href, sub, em) {
+    return `<div class="hp-head">
+      <div><h2>${em ? `<span class="em">${em}</span>` : ''}${title}</h2>${sub ? `<div class="sub">${sub}</div>` : ''}</div>
+      ${href ? `<a class="hp-more" href="${href}">더보기 ${ic('next', 12)}</a>` : ''}
+    </div>`;
+  }
+
   function viewLobby(params) {
     const g = params.get('g') || 'all';
     const list = listFor(g);
     const custom = cs().custom;
-    return `<div class="ch-lobby">
-      ${bannerHTML()}
-      <div class="ch-toolbar">
-        <div class="ch-tabs" id="chTabs">
-          ${D.GENRES.map((x) => `<button class="ch-tab ${x.id === g ? 'on' : ''}" data-g="${x.id}">${x.icon} ${x.name}</button>`).join('')}
-        </div>
-        <div class="ch-toolbar-right">
-          <a class="btn-line ch-col-btn" href="#/collection">${ic('image', 15)} 컬렉션</a>
-          <button class="btn-pink" id="chCreate">${ic('plus', 15)} 캐릭터 만들기</button>
-        </div>
+    const featured = D.BANNERS.map((b) => charById(b.c)).filter(Boolean);
+    const rank = [...list].sort((a, b) => (b.chats || 0) - (a.chats || 0)).slice(0, 5);
+    const sale = list.filter((c) => discountOf(c) < 1).slice(0, 4);
+    return `<div class="cl">
+      <div class="cl-tabs" id="clTabs">
+        <a href="javascript:void(0)" data-cs="clNew" class="on">신규 캐릭터</a>
+        <a href="javascript:void(0)" data-cs="clRank">랭킹</a>
+        <a href="javascript:void(0)" data-cs="clSale">할인관</a>
+        <a href="javascript:void(0)" data-cs="clLive">실시간</a>
+        <a href="javascript:void(0)" data-cs="clMine">내 채팅</a>
       </div>
 
-      <section class="section ch-sec">
-        <div class="section-head">
-          <h2 class="section-title"><span class="dot"></span>신규 캐릭터 <span class="count">✨</span></h2>
-          <span class="ch-sec-note">${list.length}명의 캐릭터가 기다리고 있어요</span>
+      ${bannerHTML()}
+
+      <div class="cl-toolbar">
+        <div class="cl-genres" id="chTabs">
+          <button data-g="all" class="${g === 'all' ? 'on' : ''}">전체</button>
+          ${D.GENRES.filter((x) => x.id !== 'all').map((x) => `<button data-g="${x.id}" class="${x.id === g ? 'on' : ''}">${x.icon} ${x.name}</button>`).join('')}
         </div>
-        <div class="ch-grid">${list.map(charCardHTML).join('')}</div>
+        <button class="cl-add" id="chCreate">${ic('plus', 12)} 내 캐릭터</button>
+      </div>
+
+      <section class="cl-sec" id="clNew">
+        ${hpHead('신규 캐릭터', '', `${list.length}명의 캐릭터가 기다리고 있어요`, '✨')}
+        <div class="cl-list">${list.map(charRowHTML).join('') || '<div class="empty-state">해당 장르의 캐릭터가 아직 없어요.</div>'}</div>
       </section>
 
-      <section class="section ch-sec">
-        <div class="section-head">
-          <h2 class="section-title"><span class="dot"></span>지금 캐릭터들이 나누는 이야기 <span class="live-badge"><span class="pulse"></span>LIVE</span></h2>
-          <span class="ch-sec-note">방금 오간 대사</span>
-        </div>
-        <div class="ch-live-list" id="chLiveFeed"><div class="clf-skel">대화를 불러오는 중…</div></div>
+      <section class="cl-sec" id="clRank">
+        ${hpHead('대화 랭킹 TOP 5', '', 'DB에 쌓인 실제 대화 수 기준', '🔥')}
+        <div class="cl-list">${rank.map((c, i) => charRowHTML(c, i + 1)).join('')}</div>
       </section>
 
-      <section class="section ch-sec">
-        <div class="section-head">
-          <h2 class="section-title"><span class="dot"></span>캐릭터의 실시간 대화 <span class="live-badge"><span class="pulse"></span>LIVE</span></h2>
-          <div class="ch-pager" id="chPager">
-            ${[1, 2, 3].map((p) => `<button data-page="${p}" class="${p === 1 ? 'on' : ''}">${p}</button>`).join('')}
-          </div>
-        </div>
-        <div class="ch-live-list" id="chLive">${liveRowsHTML(1, g)}</div>
+      <section class="cl-sec" id="clSale">
+        ${hpHead('이번 주 컬렉션 할인', '', '매주 월요일 바뀌어요 · 30%', '🎁')}
+        <div class="cl-list">${sale.map(charRowHTML).join('') || '<div class="empty-state">이번 주는 이 장르에 할인 캐릭터가 없어요.</div>'}</div>
       </section>
 
-      <section class="section ch-sec">
-        <div class="section-head">
-          <h2 class="section-title"><span class="dot"></span>대화 랭킹 TOP 7 <span class="count">주간</span></h2>
-          <span class="ch-sec-note" id="chRankNote">DB에 쌓인 실제 대화 수</span>
-        </div>
-        <div class="ch-live-list" id="chRanking"><div class="clf-skel">랭킹을 불러오는 중…</div></div>
+      <section class="cl-sec" id="clLive">
+        ${hpHead('캐릭터들의 실시간 대화', '', '방금 오간 대사', '💬')}
+        <div class="ch-live-list cl-live" id="chLiveFeed"><div class="clf-skel">대화를 불러오는 중…</div></div>
       </section>
 
-      <section class="section ch-sec">
-        <div class="section-head">
-          <h2 class="section-title"><span class="dot"></span>이번 주 컬렉션 할인 <span class="count" style="color:var(--pink-2)">30%</span></h2>
-          <span class="ch-sec-note">매주 월요일 바뀌어요</span>
-        </div>
-        <div class="ch-grid">${listFor(g).filter((c) => discountOf(c) < 1).slice(0, 4).map(charCardHTML).join('') || '<div class="empty-state">이번 주는 이 장르에 할인 캐릭터가 없어요.</div>'}</div>
+      <section class="cl-sec" id="clMine">
+        ${hpHead('내 채팅 · 내가 만든 캐릭터', '', custom.length ? `${custom.length}명` : '아직 만든 캐릭터가 없어요', '🎨')}
+        ${custom.length
+          ? `<div class="cl-list">${custom.map(customAsChar).map(charRowHTML).join('')}</div>`
+          : `<button class="cl-createbox" id="chCreate2">
+               <span class="cb-ic">${ic('plus', 18)}</span>
+               <span><b>내 캐릭터 만들기</b><span>이름·성격·말투·첫 상황·일러스트를 정하면 바로 대화할 수 있어요</span></span>
+             </button>`}
       </section>
 
-      ${custom.length ? `<section class="section ch-sec">
-        <div class="section-head"><h2 class="section-title"><span class="dot"></span>내가 만든 캐릭터 <span class="count">${custom.length}</span></h2></div>
-        <div class="ch-grid">${custom.map(customAsChar).map(charCardHTML).join('')}</div>
-      </section>` : ''}
-
-      <section class="section ch-sec">
+      <section class="cl-sec">
         <div class="ch-info-cards">
-          <div class="ch-info-card"><b>${ic('chat', 16)} 캐릭터와 대화</b><p>성격과 상황에 맞는 한국어 대사와 지문으로 이어지는 상황극. 선택지로 가볍게, 자유롭게.</p></div>
-          <div class="ch-info-card"><b>${ic('speaker', 16)} 보이스톡</b><p>말풍선의 🔊 버튼이나 보이스톡을 켜면 캐릭터 대사를 한국어 음성으로 바로 들려줘요.</p></div>
-          <div class="ch-info-card"><b>${ic('image', 16)} 시크릿 컬렉션</b><p>대화로 호감도를 쌓으면 일러스트 장면이 해금됩니다. 컬렉션에서 모아 보세요.</p></div>
+          <div class="ch-info-card"><b>${ic('chat', 16)} 몰입형 대화</b><p>지문과 대사가 나뉜 비주얼 노블 화면. 다시 생성·추천 선택지 3개로 이어 갈 수 있어요.</p></div>
+          <div class="ch-info-card"><b>${ic('heart', 16)} 호감도 · 속마음</b><p>대화로 호감도가 오르면 관계 단계가 바뀌고, 캐릭터의 속마음과 시크릿 컬렉션이 열립니다.</p></div>
+          <div class="ch-info-card"><b>${ic('speaker', 16)} 보이스톡</b><p>감정과 호흡을 살린 신경망 음성. 지문은 읽지 않고 대사만, 문장 사이에 숨을 고릅니다.</p></div>
         </div>
       </section>
       ${APP().footer ? APP().footer() : ''}
     </div>`;
   }
+
+  function charRowHTML(c, rankNo) {
+    const aff = affOf(c.id);
+    return `<article class="cl-row">
+      <a class="cimg" href="#/char/${c.id}">
+        <img src="${portraitOf(c)}${APP().ASSET_V}" alt="${esc(c.name)}" loading="lazy">
+        ${rankNo ? `<span class="vtag">${rankNo}위</span>` : (c.voice ? '<span class="vtag">보이스</span>' : '')}
+      </a>
+      <div class="cinfo">
+        <a class="cname" href="#/char/${c.id}">${esc(c.name)}
+          <span class="genre">${esc((D.GENRES.find((x) => x.id === c.genre) || { name: '힐링' }).name)}</span>
+          ${c.custom ? '<span class="genre" style="color:#9be7d6;background:rgba(94,234,212,.12)">MY</span>' : ''}
+        </a>
+        <div class="cquote">${esc(c.role)} · “${esc(c.quote || '')}”</div>
+        <div class="cmeta">조회 ${fmtNum(c.views)} · 대화 ${fmtNum(c.chats)}</div>
+        <div class="cl-aff"><span>${esc(stageOf(aff))}</span><span class="bar"><i style="width:${aff}%"></i></span><b>${aff}%</b></div>
+        <div class="cbtns">
+          <a class="cl-say" href="#/chatroom/${c.id}">${ic('chat', 12)} 대화하기</a>
+          <a class="cl-detail" href="#/char/${c.id}">${ic('info', 12)} 정보</a>
+        </div>
+      </div>
+    </article>`;
+  }
+
   function initLobby() {
     const hero = document.getElementById('chHero');
     if (hero) {
       const slides = Array.from(hero.querySelectorAll('.ch-slide'));
-      const dots = Array.from(hero.querySelectorAll('.ch-dots button'));
+      const dots = Array.from(hero.querySelectorAll('.bdots button'));
       let idx = 0;
       const show = (i) => {
         idx = (i + slides.length) % slides.length;
         slides.forEach((s, k) => s.classList.toggle('on', k === idx));
-        dots.forEach((d, k) => d.classList.toggle('on', k === idx));
+        dots.forEach((d, k) => {
+          d.classList.toggle('on', k === idx);
+          d.style.width = k === idx ? '12px' : '4px';
+          d.style.background = k === idx ? '#fff' : 'rgba(255,255,255,.4)';
+        });
       };
-      const next = () => show(idx + 1);
-      const tick = () => { clearInterval(lobbyTimer); lobbyTimer = setInterval(next, 6000); };
-      document.getElementById('chNext').addEventListener('click', () => { next(); tick(); });
-      document.getElementById('chPrev').addEventListener('click', () => { show(idx - 1); tick(); });
-      dots.forEach((d) => d.addEventListener('click', () => { show(Number(d.dataset.dot)); tick(); }));
+      const tick = () => { clearInterval(lobbyTimer); lobbyTimer = setInterval(() => show(idx + 1), 6000); };
+      hero.addEventListener('click', (e) => {
+        if (e.target.closest('a')) return;
+        show(idx + 1); tick();
+      });
       tick();
     }
     const tabs = document.getElementById('chTabs');
@@ -378,15 +440,17 @@
       if (location.hash === target) renderSoon();
       else location.hash = target;
     });
-    const pg = document.getElementById('chPager');
-    if (pg) pg.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-page]'); if (!b) return;
-      Array.from(pg.children).forEach((x) => x.classList.toggle('on', x === b));
-      const g = new URLSearchParams(location.hash.split('?')[1] || '').get('g') || 'all';
-      document.getElementById('chLive').innerHTML = liveRowsHTML(Number(b.dataset.page), g);
+    const topTabs = document.getElementById('clTabs');
+    if (topTabs) topTabs.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-cs]'); if (!a) return;
+      topTabs.querySelectorAll('a').forEach((x) => x.classList.toggle('on', x === a));
+      const sec = document.getElementById(a.dataset.cs);
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     const cr = document.getElementById('chCreate');
     if (cr) cr.addEventListener('click', openCreate);
+    const cr2 = document.getElementById('chCreate2');
+    if (cr2) cr2.addEventListener('click', openCreate);
     loadLiveFeed();
     loadRanking();
   }
@@ -524,7 +588,7 @@
       <div class="chd-grid">
         <div class="chd-main">
           ${work ? `<a class="ch-work" href="#/play/${work.id}">
-            <img src="assets/covers/${work.cover}.svg${APP().ASSET_V}" alt="">
+            <img src="assets/v2/covers/${work.cover}.jpg${APP().ASSET_V}" alt="">
             <span class="cw-body">
               <span class="cw-kicker">원작 오디오툰 보러가기</span>
               <span class="cw-title">${esc(work.title)}</span>
@@ -744,14 +808,17 @@
 
   // ---------------- views: room ----------------
   let room = null; // { c, sess, el, typing, timers:[], auto:0 }
-  function msgHTML(m, c) {
+  function msgHTML(m, c, isLast) {
     if (m.r === 'u') return `<div class="msg u"><div class="bubble">${esc(m.t)}</div></div>`;
     return `<div class="msg c ${m.intro ? 'intro-msg' : ''}">
       <img class="msg-av" src="${portraitOf(c)}${APP().ASSET_V}" alt="">
       <div class="msg-body">
-        ${m.n ? `<div class="narr">${esc(m.n.replace(/\*/g, ''))}</div>` : ''}
+        ${m.n ? `<div class="vn-narr">${esc(String(m.n).replace(/\*/g, '').trim())}</div>` : ''}
         <div class="bubble">${esc(m.t)}</div>
-        <button class="msg-say" data-say="${esc((m.t || '').slice(0, 300))}" title="음성으로 듣기">${ic('speaker', 13)}</button>
+        <div class="msg-tools">
+          <button class="msg-say" data-say="${esc((m.t || '').slice(0, 300))}" title="음성으로 듣기">${ic('speaker', 13)}</button>
+          ${isLast ? `<button class="msg-re" data-re title="이 답장 다시 생성">${ic('refresh', 11)} 다시 생성</button>` : ''}
+        </div>
       </div>
     </div>`;
   }
@@ -781,6 +848,7 @@
     const s = cs().settings;
     const theme = c.theme || ({ fantasy: 'forest', romance: 'rain', thriller: 'night', drama: 'cafe', comic: 'cafe', healing: 'garden' }[c.genre] || 'night');
     return `<div class="room" data-theme-bg="${theme}">
+      <div class="vn-bg"><img src="assets/v2/themes/${theme}.jpg${APP().ASSET_V}" alt=""></div>
       <aside class="room-hist" id="roomHist">
         <div class="rh-head"><b>대화 내역</b><button id="rhNew">${ic('plus', 13)} 새 대화</button></div>
         <div class="rh-list" id="rhList">${sessionListHTML(c, sess)}</div>
@@ -793,11 +861,11 @@
           <button class="icon-btn rt-back" id="roomBack" aria-label="뒤로">${ic('back', 19)}</button>
           <img class="rt-av" src="${portraitOf(c)}${APP().ASSET_V}" alt="">
           <div class="rt-name">${esc(c.name)}<span>${esc(c.role)}</span></div>
-          <a class="coin-badge rt-coin" href="#/attendance">${ic('coin', 12)} <b>${fmtNum(APP().state.coins)}</b></a>
-          <a class="rt-col" href="#/char/${c.id}">
-            <span>컬렉션 ${pct}%</span>
-            <span class="rt-col-bar"><i style="width:${pct}%"></i></span>
-          </a>
+          <button class="rt-aff" id="rtAffBtn" title="호감도 · 관계 단계">
+            <span class="lab"><span id="rtStage">${esc(stageOf(affOf(c.id)))}</span><b id="affNum">${affOf(c.id)}%</b></span>
+            <span class="bar"><i id="affBar" style="width:${affOf(c.id)}%"></i></span>
+          </button>
+          <button class="icon-btn rt-info" id="roomPersona" aria-label="내 페르소나 · 기억 노트">${ic('user', 18)}</button>
           <button class="icon-btn rt-info" id="roomInfo" aria-label="캐릭터 정보">${ic('info', 19)}</button>
         </div>
 
@@ -807,7 +875,7 @@
             <span class="ci-kicker">${ic('pin', 12)} 도입 상황</span>
             <p>${esc(c.sc[sess.scenario || 0].desc)}</p>
           </div>
-          ${sess.msgs.map((m) => msgHTML(m, c)).join('')}
+          ${sess.msgs.map((m, i) => msgHTML(m, c, i === sess.msgs.length - 1 && m.r === 'c')).join('')}
         </div>
 
         <div class="room-composer">
@@ -815,6 +883,11 @@
           <div class="composer-row">
             <textarea id="chatInput" rows="1" placeholder="${esc(c.name)}에게 말을 걸어 보세요…" maxlength="300"></textarea>
             <button class="send-btn" id="chatSend" aria-label="보내기">${ic('send', 19)}</button>
+          </div>
+          <div class="composer-note">
+            <button class="cn-btn" id="cnPersona">${ic('user', 11)} 내 페르소나</button>
+            <button class="cn-btn" id="cnNotes">${ic('book', 11)} 기억 노트${noteCount(c.id) ? ` <b>${noteCount(c.id)}</b>` : ''}</button>
+            <span class="cn-tip">${esc((cs().persona.name || '당신'))} ↔ ${esc(c.name)}</span>
           </div>
           <div class="composer-tools">
             <button class="tool-tg ${s.voice ? 'on' : ''}" id="tgVoice">${ic('speaker', 14)} 보이스톡</button>
@@ -842,6 +915,11 @@
           <div class="rs-stage">${esc(stageOf(affOf(c.id)))}</div>
           <div class="rs-aff"><span>호감도</span><span class="aff-bar"><i id="affBar" style="width:${affOf(c.id)}%"></i></span><b id="affNum">${affOf(c.id)}</b></div>
           ${statBars(c)}
+          <button class="rs-think" id="rsThinkBtn">
+            <span class="ic">${ic('sparkle', 14)}</span>
+            <span><b>속마음 엿보기</b><span id="rsThinkText">${esc(innerThought(c))}</span></span>
+            <span class="tb">${esc(stageOf(affOf(c.id)))}</span>
+          </button>
           <div class="rs-sec">
             <div class="rs-sec-head"><b>${ic('image', 14)} 시크릿 컬렉션</b><span>${pct}%</span></div>
             <div class="col-cards">${collectionCardsHTML(c, true)}</div>
@@ -948,7 +1026,17 @@
       } catch (e) { toast('주소창의 링크를 복사해 주세요'); }
     });
 
+    document.getElementById('roomPersona').addEventListener('click', () => openPersonaModal(c));
+    document.getElementById('cnPersona').addEventListener('click', () => openPersonaModal(c));
+    document.getElementById('cnNotes').addEventListener('click', () => openNotesModal(c));
+    const think = document.getElementById('rsThinkBtn');
+    if (think) think.addEventListener('click', () => {
+      const t = document.getElementById('rsThinkText');
+      if (t) { t.textContent = innerThought(c); t.style.opacity = '.5'; setTimeout(() => { t.style.opacity = '1'; }, 260); }
+    });
     scroll.addEventListener('click', (e) => {
+      const re = e.target.closest('[data-re]');
+      if (re) { rerollLast(); return; }
       const b = e.target.closest('[data-say]'); if (!b) return;
       speakText(b.dataset.say);
       b.classList.add('ring');
@@ -996,6 +1084,103 @@
       sendText(b.dataset.chip);
     }));
   }
+  function noteCount(cid) {
+    const n = cs().notes[cid];
+    return n ? String(n).split('\n').filter((x) => x.trim()).length : 0;
+  }
+  function openPersonaModal(c) {
+    const p = cs().persona;
+    APP().openModal(`<button class="modal-close" data-close>${ic('close', 18)}</button>
+      <h3>${ic('user', 18)} 내 페르소나</h3>
+      <p class="cc-sub">대화에서 ‘나’를 어떻게 불러 줄지 정해요. 저장하면 ${esc(c ? c.name : '캐릭터')}가 매 턴 기억합니다.</p>
+      <div class="cc-form">
+        <div class="field"><label>내 이름 · 호칭</label><input id="psName" maxlength="16" placeholder="예: 지우" value="${esc(p.name || '')}"></div>
+        <div class="field"><label>내 역할 · 캐릭터와의 관계</label><input id="psRole" maxlength="60" placeholder="예: 오래된 단골 손님, 같은 회사 후배" value="${esc(p.role || '')}"></div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-pink" id="psSave">저장하기</button>
+        <button class="btn-line" data-close>취소</button>
+      </div>`);
+    const btn = document.getElementById('psSave');
+    if (btn) btn.addEventListener('click', () => {
+      cs().persona.name = (document.getElementById('psName').value || '').trim().slice(0, 16);
+      cs().persona.role = (document.getElementById('psRole').value || '').trim().slice(0, 60);
+      save(); APP().closeModal();
+      const tip = document.querySelector('.cn-tip, .rt-persona');
+      if (tip) tip.textContent = `${cs().persona.name || '당신'} ↔ ${c ? c.name : '캐릭터'}`;
+      toast('내 페르소나를 저장했어요. 다음 대화부터 반영됩니다');
+    });
+  }
+  function openNotesModal(c) {
+    const cur = cs().notes[c.id] || '';
+    APP().openModal(`<button class="modal-close" data-close>${ic('close', 18)}</button>
+      <h3>${ic('book', 18)} 기억 노트</h3>
+      <p class="cc-sub">${esc(c.name)}가 꼭 기억해야 할 설정·사건을 적어 두세요. 매 턴 프롬프트에 함께 전달됩니다.<br>
+      <span style="color:var(--dim);font-size:11px">예: 나는 매주 금요일에 이 정원에 온다 / 지난주에 함께 별 이름을 지었다</span></p>
+      <div class="cc-form">
+        <div class="field"><label>기억 노트</label><textarea id="ntBody" maxlength="600" rows="5" placeholder="한 줄에 하나씩 적으면 좋아요">${esc(cur)}</textarea></div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-pink" id="ntSave">저장하기</button>
+        <button class="btn-line" data-close>취소</button>
+      </div>`);
+    const btn = document.getElementById('ntSave');
+    if (btn) btn.addEventListener('click', () => {
+      const v = (document.getElementById('ntBody').value || '').trim().slice(0, 600);
+      if (v) cs().notes[c.id] = v; else delete cs().notes[c.id];
+      save(); APP().closeModal();
+      const b = document.getElementById('cnNotes');
+      if (b) b.innerHTML = `${ic('book', 11)} 기억 노트${noteCount(c.id) ? ` <b>${noteCount(c.id)}</b>` : ''}`;
+      toast(v ? '기억 노트를 저장했어요' : '기억 노트를 비웠어요');
+    });
+  }
+  function requestReply(c, sess, text, sc, localReply) {
+    if (!window.SH_API || !SH_API.online()) return localReply();
+    const history = sess.msgs.slice(-12).map((x) => ({ r: x.r, n: x.n || '', t: x.t }));
+    return SH_API.chatSend({
+      text,
+      char: {
+        id: c.id, name: c.name, role: c.role, genre: c.genre, rel: c.rel, tone: c.tone,
+        quote: c.quote, prompt: c.prompt || '', custom: !!c.custom,
+      },
+      scenario: { title: sc.title || '자유 대화', desc: sc.desc || '' },
+      tone: cs().settings.tone,
+      persona: cs().persona,
+      memory: cs().notes[c.id] || '',
+      affinity: affOf(c.id),
+      session: { id: sess.id, title: sess.title, scenario: sess.scenario || 0, beat: sess.beat || 0, done: !!sess.done, msgs: history },
+    }).then((r) => {
+      if (r && r.reply && r.reply.t) {
+        if (r.chips && r.chips.length) room.chips = r.chips.slice(0, 3);
+        return { n: r.reply.n || '', t: r.reply.t };
+      }
+      return localReply();
+    }).catch(() => localReply());
+  }
+  function rerollLast() {
+    if (!room) return;
+    const msgs = room.sess.msgs;
+    let ci = msgs.length - 1;
+    while (ci >= 0 && msgs[ci].r !== 'c') ci--;
+    if (ci < 0) { toast('다시 만들 대사가 없어요'); return; }
+    let ui = ci - 1;
+    while (ui >= 0 && msgs[ui].r !== 'u') ui--;
+    if (ui < 0) { toast('다시 만들 대사가 없어요'); return; }
+    const text = msgs[ui].t;
+    msgs.splice(ci, 1);
+    save();
+    const scroll = document.getElementById('chatScroll');
+    if (scroll) {
+      const nodes = scroll.querySelectorAll('.msg.c:not(.typing)');
+      const last = nodes[nodes.length - 1];
+      if (last) last.remove();
+    }
+    const sc = room.c.sc[room.sess.scenario || 0] || {};
+    room.chips = null;
+    toast('답장을 다시 만들고 있어요');
+    typingThen(requestReply(room.c, room.sess, text, sc, () => pickFrom(room.c, intentOf(text))));
+  }
+
   function sendCurrent() {
     const input = document.getElementById('chatInput');
     if (!input) return;
@@ -1005,11 +1190,11 @@
     input.style.height = 'auto';
     sendText(t);
   }
-  function appendMsg(m) {
+  function appendMsg(m, isLast) {
     const scroll = document.getElementById('chatScroll');
     if (!scroll || !room) return;
     const div = document.createElement('div');
-    div.innerHTML = msgHTML(m, room.c);
+    div.innerHTML = msgHTML(m, room.c, !!isLast);
     const node = div.firstElementChild;
     scroll.appendChild(node);
     return node;
@@ -1048,27 +1233,9 @@
     }
     room.lastIntent = intent;
     const sc = c.sc[sess.scenario || 0] || c.sc[0] || {};
-    const history = sess.msgs.slice(-12).map((x) => ({ r: x.r, n: x.n || '', t: x.t }));
     const localReply = () => pickFrom(c, intent);
     save();
-    if (!window.SH_API || !SH_API.online()) { typingThen(localReply()); return; }
-    const wait = SH_API.chatSend({
-      text,
-      char: {
-        id: c.id, name: c.name, role: c.role, genre: c.genre, rel: c.rel, tone: c.tone,
-        quote: c.quote, prompt: c.prompt || '', custom: !!c.custom,
-      },
-      scenario: { title: sc.title || '자유 대화', desc: sc.desc || '' },
-      tone: cs().settings.tone,
-      session: { id: sess.id, title: sess.title, scenario: sess.scenario || 0, beat: sess.beat || 0, done: !!sess.done, msgs: history },
-    }).then((r) => {
-      if (r && r.reply && r.reply.t) {
-        if (r.chips && r.chips.length) room.chips = r.chips.slice(0, 3);
-        return { n: r.reply.n || '', t: r.reply.t };
-      }
-      return localReply();
-    }).catch(() => localReply());
-    typingThen(wait);
+    typingThen(requestReply(c, sess, text, sc, localReply));
   }
   function typingThen(reply) {
     if (!room) return;
@@ -1085,7 +1252,9 @@
       const m = { r: 'c', n: r.n || '', t: r.t, ts: Date.now() };
       room.sess.msgs.push(m);
       save();
-      appendMsg(m);
+      const prevRe = scroll.querySelectorAll('.msg-re');
+      prevRe.forEach((x) => x.remove());
+      appendMsg(m, true);
       scrollToBottom();
       if (cs().settings.voice) speakText(r.t);
       renderChips();
@@ -1129,12 +1298,30 @@
     if (cb) cb.style.width = pct + '%';
     const stage = document.querySelector('.rs-stage');
     if (stage) stage.textContent = stageOf(a);
+    const rtStage = document.getElementById('rtStage');
+    if (rtStage) rtStage.textContent = stageOf(a);
+    const tb = document.querySelector('.rs-think .tb');
+    if (tb) tb.textContent = stageOf(a);
+  }
+  function emotionTone(t) {
+    const s = String(t || '');
+    if (/(힘들|슬퍼|슬프|미안|울|외로|아파|걱정|불안)/.test(s)) return 'sad';
+    if (/(사랑|좋아해|설레|보고\s*싶|두근)/.test(s)) return 'love';
+    if (/(ㅋㅋ|히히|장난|웃기|신나|재밌)/.test(s)) return 'play';
+    if (/(자요|잘\s*자|밤|꿈|조용)/.test(s) && s.length < 60) return 'sleepy';
+    return cs().settings.tone;
   }
   function speakText(t) {
-    const clean = String(t || '').replace(/\*/g, '').replace(/[“”]/g, '');
+    // 지문은 소리 내지 않는다 — 대사만, 문장부호로 끊어 호흡을 준다(서버가 문장별로 처리)
+    const clean = String(t || '')
+      .replace(/\*[^*]*\*/g, ' ')
+      .replace(/\([^)]{0,40}\)/g, ' ')
+      .replace(/[“”"]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!clean) return;
-    const tone = cs().settings.tone;
-    const rate = { warm: 0.95, calm: 0.88, play: 1.06, sleepy: 0.82 }[tone] || 0.95;
+    const tone = emotionTone(clean);
+    const rate = { warm: 0.97, calm: 0.9, play: 1.05, sleepy: 0.85, sad: 0.88, love: 0.93 }[tone] || 0.97;
     try { AUD().speak(clean, rate, { voice: voiceOf(room ? room.c : null), tone }); } catch (e) {}
   }
   // 캐릭터별 목소리(서버 신경망 음성). 나만의 캐릭터는 만들 때 고른 목소리를 쓴다.
@@ -1213,72 +1400,86 @@
   // ---------------- create character ----------------
   function openCreate() {
     const themes = D.THEMES;
+    const arts = [
+      ['rainy-bookshop', '빗소리 서점'], ['star-gardener', '별빛 정원'], ['dawn-radio', '새벽 라디오'],
+      ['moonlit-library', '달빛 도서관'], ['umbrella-promise', '우산 골목'], ['room-by-the-sea', '바닷가 방'],
+      ['cat-afternoon', '고양이 오후'], ['first-snow', '첫눈 거리'], ['galaxy-train', '은하수 기차'],
+      ['herb-witch', '약초 가게'], ['city-dawn-walk', '새벽 산책'], ['campfire-stories', '모닥불'],
+    ];
     APP().openModal(`<button class="modal-close" data-close>${ic('close', 18)}</button>
-      <h3>${ic('sparkle', 18)} 나만의 캐릭터 만들기</h3>
-      <p class="cc-sub">이름과 성격, 첫 인사말만 정하면 바로 대화를 시작할 수 있어요. 만든 캐릭터는 이 브라우저에 저장됩니다.</p>
+      <h3>${ic('sparkle', 18)} 내 캐릭터 만들기</h3>
+      <p class="cc-sub">이름·성격·말투·첫 상황을 정하면 바로 대화를 시작할 수 있어요. 만든 캐릭터는 DB에 저장되어 다시 열어도 남습니다.</p>
       <div class="cc-form">
-        <div class="field"><label>캐릭터 이름</label><input id="ccName" maxlength="10" placeholder="예: 하늘"></div>
-        <div class="field"><label>나와의 관계</label><input id="ccRel" maxlength="30" placeholder="예: 매일 마주치는 옥상 이웃"></div>
-        <div class="field"><label>첫 인사말</label><input id="ccGreet" maxlength="80" placeholder="예: 또 왔네요. 오늘은 바람이 좋아요."></div>
-        <div class="field"><label>성격 · 상황 설정</label><textarea id="ccPrompt" maxlength="200" placeholder="예: 말수가 적지만 관찰이 세밀한 사람. 옥상에서 별을 본다."></textarea></div>
         <div class="cc-row">
+          <div class="field"><label>캐릭터 이름</label><input id="ccName" maxlength="10" placeholder="예: 하늘"></div>
           <div class="field"><label>장르</label>
-            <select id="ccGenre">${D.GENRES.filter((g) => g.id !== 'all').map((g) => `<option value="${g.id}">${g.name}</option>`).join('')}</select>
-          </div>
-          <div class="field"><label>배경 테마</label>
-            <select id="ccTheme">${themes.map((t) => `<option value="${t.id}">${t.icon} ${t.name}</option>`).join('')}</select>
+            <select id="ccGenre">${D.GENRES.filter((g) => g.id !== 'all').map((g) => `<option value="${g.id}">${g.icon} ${g.name}</option>`).join('')}</select>
           </div>
         </div>
-        <div class="field"><label>목소리</label>
-          <div class="cc-voice">
+        <div class="field"><label>한 줄 소개</label><input id="ccQuote" maxlength="60" placeholder="예: 밤에만 문을 여는 작은 서점의 주인"></div>
+        <div class="field"><label>나와의 관계</label><input id="ccRel" maxlength="30" placeholder="예: 매일 마주치는 옥상 이웃"></div>
+        <div class="cc-row">
+          <div class="field"><label>성격</label><input id="ccPrompt" maxlength="200" placeholder="예: 말수가 적고 관찰이 세밀함"></div>
+          <div class="field"><label>말투</label><input id="ccTone" maxlength="40" placeholder="예: 낮게, 천천히, 다정하게"></div>
+        </div>
+        <div class="field"><label>첫 상황(도입부)</label><textarea id="ccIntro" maxlength="160" rows="2" placeholder="예: 비 오는 밤, 서점 불을 끄려는데 문이 열린다."></textarea></div>
+        <div class="field"><label>첫 인사말</label><input id="ccGreet" maxlength="80" placeholder="예: 또 왔네요. 오늘은 바람이 좋아요."></div>
+        <div class="field"><label>대표 일러스트</label>
+          <div class="cc-arts" id="ccArts">
+            ${arts.map(([id, nm], i) => `<button type="button" class="cc-art ${i === 0 ? 'on' : ''}" data-art="${id}">
+              <img src="assets/v2/covers/${id}.jpg" alt=""><span>${nm}</span></button>`).join('')}
+          </div>
+        </div>
+        <div class="cc-row">
+          <div class="field"><label>목소리</label>
             <select id="ccVoice">
               <option value="ko-KR-SunHiNeural">다정한 여성 (SunHi)</option>
               <option value="ko-KR-InJoonNeural">차분한 남성 (InJoon)</option>
               <option value="ko-KR-HyunsuMultilingualNeural">낮고 깊은 남성 (Hyunsu)</option>
             </select>
-            <button type="button" class="btn-line" id="ccVoiceTry">${ic('speaker', 13)} 미리듣기</button>
           </div>
-        </div>
-        <div class="cc-themes" id="ccThemes">
-          ${themes.map((t, i) => `<button type="button" class="cc-theme ${i === 0 ? 'on' : ''}" data-theme="${t.id}"><img src="assets/chat/${t.art}.svg${APP().ASSET_V}" alt=""><span>${t.icon} ${t.name}</span></button>`).join('')}
+          <div class="field"><label>&nbsp;</label>
+            <button type="button" class="btn-line" id="ccVoiceTry">${ic('speaker', 13)} 목소리 미리듣기</button>
+          </div>
         </div>
       </div>
       <div class="modal-actions">
         <button class="btn-pink" id="ccSave">캐릭터 만들고 대화하기</button>
         <button class="btn-line" data-close>취소</button>
       </div>`);
-    const sel = document.getElementById('ccTheme');
     const voiceSel = document.getElementById('ccVoice');
+    let pickedArt = arts[0][0];
+    document.getElementById('ccArts').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-art]'); if (!b) return;
+      pickedArt = b.dataset.art;
+      document.querySelectorAll('.cc-art').forEach((x) => x.classList.toggle('on', x === b));
+    });
     const tryBtn = document.getElementById('ccVoiceTry');
     if (tryBtn) tryBtn.addEventListener('click', () => {
       const greet = (document.getElementById('ccGreet').value || '').trim() || '또 왔네요. 오늘은 바람이 좋아요.';
       try { AUD().speak(greet, .95, { voice: voiceSel.value, tone: 'warm' }); } catch (e) {}
     });
-    document.getElementById('ccThemes').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-theme]'); if (!b) return;
-      document.querySelectorAll('.cc-theme').forEach((x) => x.classList.toggle('on', x === b));
-      sel.value = b.dataset.theme;
-    });
-    sel.addEventListener('change', () => {
-      document.querySelectorAll('.cc-theme').forEach((x) => x.classList.toggle('on', x.dataset.theme === sel.value));
-    });
     document.getElementById('ccSave').addEventListener('click', () => {
       const name = (document.getElementById('ccName').value || '').trim();
+      if (!name) { toast('캐릭터 이름을 입력해 주세요'); document.getElementById('ccName').focus(); return; }
       const rel = (document.getElementById('ccRel').value || '').trim();
       const greet = (document.getElementById('ccGreet').value || '').trim();
-      if (!name) { toast('캐릭터 이름을 입력해 주세요'); document.getElementById('ccName').focus(); return; }
-      const theme = sel.value;
+      const theme = ({ romance: 'rain', fantasy: 'forest', thriller: 'night', drama: 'cafe', comic: 'cafe', healing: 'garden' })[document.getElementById('ccGenre').value] || 'rain';
       const themeName = (D.THEMES.find((t) => t.id === theme) || {}).name || '조용한 곳';
       const item = {
-        id: 'my' + Date.now().toString(36), name: name.slice(0, 10), rel: rel.slice(0, 30) || '나만의 캐릭터',
-        role: rel.slice(0, 30) || '나만의 캐릭터', greeting: greet.slice(0, 80) || '안녕하세요. 오늘은 어떤 하루였어요?',
+        id: 'my' + Date.now().toString(36), name: name.slice(0, 10),
+        rel: rel.slice(0, 30) || '나만의 캐릭터', role: rel.slice(0, 30) || '나만의 캐릭터',
+        greeting: greet.slice(0, 80) || '안녕하세요. 오늘은 어떤 하루였어요?',
+        quote: (document.getElementById('ccQuote').value || '').trim().slice(0, 60) || greet.slice(0, 60) || '나만의 캐릭터',
         prompt: (document.getElementById('ccPrompt').value || '').trim().slice(0, 200),
+        tone: (document.getElementById('ccTone').value || '').trim().slice(0, 40) || '내가 정한 대로',
+        intro: (document.getElementById('ccIntro').value || '').trim().slice(0, 160),
         genre: document.getElementById('ccGenre').value, theme, themeName,
-        voiceId: voiceSel.value,
+        voiceId: voiceSel.value, art: pickedArt,
         tags: ['나만의', themeName], createdAt: Date.now(),
       };
-      const s = cs();
-      s.custom.unshift(item);
+      const st = cs();
+      st.custom.unshift(item);
       save();
       APP().closeModal();
       toast(`‘${item.name}’ 캐릭터를 만들었어요`);

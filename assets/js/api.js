@@ -83,6 +83,7 @@ window.SH_API = (() => {
       chat: {
         settings: chat.settings || {}, fav: chat.fav || [],
         affinity: chat.affinity || {}, unlocked: chat.unlocked || {},
+        persona: chat.persona || {}, notes: chat.notes || {},
         custom: (chat.custom || []).slice(0, 30),
       },
     };

@@ -609,10 +609,10 @@ window.SH_CHAT_DATA = (() => {
   ];
 
   const BANNERS = [
-    { c: 'doyun', kicker: '이번 주 인기 캐릭터', quote: '“비가 오네요. 이런 날엔 유난히 누군가가 보고 싶어지지 않나요.”', sub: '한 우산 아래, 두 사람의 이야기' },
-    { c: 'seoha', kicker: '신규 캐릭터', quote: '“오늘 밤, 별 하나가 당신 몫으로 떨어졌어요.”', sub: '별을 심는 정원사 · 서하' },
-    { c: 'mido', kicker: '심야 추천', quote: '“두 시의 라디오, 아직 안 자는 사람 여기요.”', sub: '잠 못 드는 밤을 위한 대화' },
-    { c: 'jun', kicker: '코믹 인기', quote: '“어서 오세요! 지금은 아무도 안 옵니다.”', sub: '새벽 편의점의 기묘한 손님' },
+    { c: 'doyun', art: 'banner-doyun', kicker: '이번 주 인기 캐릭터', quote: '“비가 오네요. 이런 날엔 유난히 누군가가 보고 싶어지지 않나요.”', sub: '한 우산 아래, 두 사람의 이야기' },
+    { c: 'seoha', art: 'banner-seoha', kicker: '신규 캐릭터', quote: '“오늘 밤, 별 하나가 당신 몫으로 떨어졌어요.”', sub: '별을 심는 정원사 · 서하' },
+    { c: 'mido', art: 'banner-mido', kicker: '심야 추천', quote: '“두 시의 라디오, 아직 안 자는 사람 여기요.”', sub: '잠 못 드는 밤을 위한 대화' },
+    { c: 'jun', art: 'banner-jun', kicker: '코믹 인기', quote: '“어서 오세요! 지금은 아무도 안 옵니다.”', sub: '새벽 편의점의 기묘한 손님' },
   ];
 
   const byId = (id) => CHARACTERS.find((c) => c.id === id);

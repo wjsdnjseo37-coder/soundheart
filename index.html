@@ -3,12 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f0f12">
-<title>사운드하트 — ASMR 오디오툰 · 보이스 드라마</title>
-<meta name="description" content="잠들기 전 10분, 목소리로 쉬어가는 전연령 ASMR·오디오툰·보이스 드라마 플랫폼 사운드하트.">
+<meta name="theme-color" content="#0b0b0f">
+<title>사운드하트 — 캐릭터가 살아있는 ASMR 오디오툰 · AI 캐릭터 채팅</title>
+<meta name="description" content="잠들기 전 10분, 목소리로 쉬어가는 전연령 ASMR·오디오툰·AI 캐릭터 채팅 플랫폼 사운드하트.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="assets/css/style.css?v=23">
-<link rel="stylesheet" href="assets/css/chat.css?v=23">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="assets/css/style.css?v=30">
+<link rel="stylesheet" href="assets/css/chat.css?v=30">
+<link rel="stylesheet" href="assets/css/home.css?v=30">
 <script>
   /* 진단용: 콘솔 오류 수집 (화면에는 영향 없음) */
   window.__SH_ERRORS = [];
@@ -17,30 +19,39 @@
 </script>
 </head>
 <body>
+<div class="charge-strip" id="chargeStrip">
+  <a href="#/coupons">
+    <span class="chg-badge">EVENT</span>
+    <span class="chg-text">첫 충전 <b>2배 코인</b> · 신규 웰컴 500코인</span>
+    <span class="chg-go">충전하기</span>
+  </a>
+</div>
+
 <header class="topbar">
   <button class="icon-btn menu-btn" id="menuBtn" aria-label="메뉴 열기">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
   </button>
   <a class="brand" href="#/home" aria-label="사운드하트 홈">
-    <svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5c93"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
-      <path d="M20 34s-12.5-7.6-12.5-16.2C7.5 12.6 11 9.5 15 9.5c2.2 0 4 1.1 5 2.7 1-1.6 2.8-2.7 5-2.7 4 0 7.5 3.1 7.5 8.3C32.5 26.4 20 34 20 34z" fill="url(#lg1)"/>
-      <path d="M9 17.5v-2.2a11 11 0 0 1 22 0v2.2" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none" opacity=".92"/>
-      <rect x="6.6" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff" opacity=".92"/>
-      <rect x="28.8" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff" opacity=".92"/>
-    </svg>
-    <span class="brand-name">사운드<b>하트</b></span>
+    <span class="brand-word">사운드<span class="bw-heart">♥</span></span>
     <span class="brand-tag">전연령</span>
   </a>
-  <div class="topbar-search">
+  <div class="topbar-search" id="searchWrap">
     <div class="search-box">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/></svg>
-      <input id="searchInput" type="search" placeholder="작품, 채널, 태그 검색..." autocomplete="off" aria-label="검색">
-      <kbd>/</kbd>
+      <input id="searchInput" type="search" placeholder="작품, 캐릭터, 태그 검색..." autocomplete="off" aria-label="검색">
+      <button class="search-close" id="searchClose" aria-label="검색 닫기">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
     </div>
     <div class="search-drop" id="searchDrop"></div>
   </div>
   <div class="topbar-actions">
+    <button class="tb-ico search-toggle" id="searchToggle" aria-label="검색 열기">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/></svg>
+    </button>
+    <a class="tb-ico gift-link" href="#/gifts" aria-label="선물함">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8.5" width="17" height="12" rx="2"/><path d="M3.5 13h17M12 8.5V21"/><path d="M12 8.5S10.5 4 8 4a2.2 2.2 0 0 0 0 4.5zM12 8.5S13.5 4 16 4a2.2 2.2 0 0 1 0 4.5z"/></svg>
+    </a>
     <a class="coin-badge" id="coinBadge" href="#/attendance" title="보유 코인">
       <span class="coin-dot"></span><span id="coinText">0 코인</span>
     </a>
@@ -48,6 +59,20 @@
     <a class="avatar-btn hide" id="avatarBtn" href="#/my" aria-label="마이페이지"><img id="avatarImg" src="assets/avatars/byeolbam.svg" alt=""></a>
   </div>
 </header>
+
+<nav class="subnav" id="subnav" aria-label="주요 메뉴">
+  <div class="subnav-links">
+    <a href="#/new" data-sub="new">신작</a>
+    <a href="#/chat" data-sub="chat">채팅<span class="sn-new">N</span></a>
+    <a href="#/series" data-sub="series">시리즈</a>
+    <a href="#/top100" data-sub="top100">TOP100</a>
+    <a href="#/genres" data-sub="genres">장르</a>
+    <a href="#/shorts" data-sub="shorts">쇼츠</a>
+  </div>
+  <button class="age-toggle" id="ageToggle" aria-label="성인 콘텐츠 안내">
+    <span class="age-on">19</span>
+  </button>
+</nav>
 
 <aside class="sidebar" id="sidebar" aria-label="주 메뉴"></aside>
 
@@ -75,10 +100,6 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17 9 11l4 3.5L20 6"/><path d="M15 6h5v5"/></svg>
     <span>TOP100</span>
   </a>
-  <a class="bn-item" href="#/search" data-tab="search">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/></svg>
-    <span>검색</span>
-  </a>
   <a class="bn-item" href="#/my" data-tab="my">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-3.8 4-5.6 7.5-5.6s6.3 1.8 7.5 5.6"/></svg>
     <span>마이</span>
@@ -93,11 +114,11 @@
 </div>
 <div class="toast-wrap" id="toastWrap"></div>
 
-<script src="assets/js/data.js?v=23"></script>
-<script src="assets/js/audio.js?v=23"></script>
-<script src="assets/js/chat-data.js?v=23"></script>
-<script src="assets/js/api.js?v=23"></script>
-<script src="assets/js/chat.js?v=23"></script>
-<script src="assets/js/app.js?v=23"></script>
+<script src="assets/js/data.js?v=30"></script>
+<script src="assets/js/audio.js?v=30"></script>
+<script src="assets/js/chat-data.js?v=30"></script>
+<script src="assets/js/api.js?v=30"></script>
+<script src="assets/js/chat.js?v=30"></script>
+<script src="assets/js/app.js?v=30"></script>
 </body>
 </html>

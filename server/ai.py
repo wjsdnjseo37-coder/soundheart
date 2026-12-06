@@ -86,9 +86,11 @@ def _clean(v, limit=120) -> str:
     return s[:limit]
 
 
-def build_prompt(char: dict, scenario: dict | None, text: str, history: list[dict], tone: str = "") -> tuple[str, list[dict]]:
+def build_prompt(char: dict, scenario: dict | None, text: str, history: list[dict], tone: str = "",
+                 persona: dict | None = None, memory: str = "", affinity: int = 0) -> tuple[str, list[dict]]:
     char = char or {}
     scenario = scenario or {}
+    persona = persona or {}
     system = SYSTEM.format(
         name=_clean(char.get("name"), 20) or "캐릭터",
         role=_clean(char.get("role"), 40) or "이야기 속 인물",
@@ -102,6 +104,22 @@ def build_prompt(char: dict, scenario: dict | None, text: str, history: list[dic
     )
     if tone:
         system += f"\n\n[이번 답의 분위기] {_clean(tone, 20)}"
+    pname = _clean(persona.get("name"), 16)
+    prole = _clean(persona.get("role"), 60)
+    if pname or prole:
+        who = (pname or "이용자") + (f" ({prole})" if prole else "")
+        system += f"\n\n[대화 상대 — 나를 이렇게 알고 있다]\n- {who}\n- 이 사람을 부를 때는 이름을 자연스럽게 섞어 쓴다(매 문장 부르지는 않는다)."
+    if _clean(memory, 600):
+        system += "\n\n[꼭 기억할 것 — 사용자가 적어 둔 기억 노트]\n" + _clean(memory, 600) + \
+                  "\n- 대화 중 자연스럽게 이 기억을 활용한다. 목록을 그대로 읽지 않는다."
+    stage = "처음 만난 사이" if affinity < 20 else "친근함" if affinity < 45 else "특별한 사이" if affinity < 75 else "깊은 신뢰"
+    system += (f"\n\n[관계 단계] {stage} (호감도 {int(affinity)}%)"
+               "\n- 단계보다 지나치게 앞서가지 않는다. 깊은 신뢰 단계에서만 마음을 직접 고백한다.")
+    system += ("\n\n[말소리 규칙 — 이 대사는 음성으로 읽힌다]"
+               "\n- say 에는 소리 내어 읽을 대사만 쓴다. 행동·표정 설명은 절대 say 에 넣지 않는다."
+               "\n- 쉽게 말하듯 짧은 문장으로 끊는다. 한 문장 15~28자, 전체 2~4문장."
+               "\n- 말줄임(…)과 쉼표로 숨 고르는 자리를 만든다. 과한 감탄사·설명조(~입니다, ~합니다)는 피한다."
+               "\n- 같은 인사말·같은 문장 구조를 반복하지 않는다.")
     contents = []
     for m in (history or [])[-MAX_HISTORY:]:
         role = "user" if m.get("r") == "u" else "model"
@@ -170,13 +188,14 @@ def parse_reply(payload: dict) -> dict | None:
     return {"n": narr, "t": say, "chips": [], "source": "gemini"}
 
 
-def reply(char: dict, scenario: dict | None, text: str, history: list[dict], tone: str = "") -> dict | None:
+def reply(char: dict, scenario: dict | None, text: str, history: list[dict], tone: str = "",
+          persona: dict | None = None, memory: str = "", affinity: int = 0) -> dict | None:
     """실제 모델 호출. 실패하면 None(화면은 기존 엔진으로 내려감)."""
     key = api_key()
     if not key:
         return None
     url = f"{base_url()}/models/{model_name()}:generateContent?key={urllib.parse.quote(key)}"
-    system, contents = build_prompt(char, scenario, text, history, tone)
+    system, contents = build_prompt(char, scenario, text, history, tone, persona, memory, affinity)
     body = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": contents,

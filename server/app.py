@@ -196,8 +196,18 @@ def me_payload(user: dict) -> dict:
             "themeName": r["theme_name"] or "조용한 곳",
             "tags": [t for t in (r["tags"] or "").split(",") if t],
             "voiceId": r.get("voice_id") or "" if isinstance(r, dict) else "",
+            "art": (r.get("art") if isinstance(r, dict) else "") or "",
+            "tone": (r.get("tone") if isinstance(r, dict) else "") or "",
+            "quote": (r.get("quote") if isinstance(r, dict) else "") or "",
+            "intro": (r.get("intro") if isinstance(r, dict) else "") or "",
             "createdAt": _ts(r["created_at"]),
         })
+    persona = {"name": "", "role": ""}
+    prow = s.one("SELECT name, role FROM sh_persona WHERE user_id=?", [uid])
+    if prow:
+        persona = {"name": prow["name"] or "", "role": prow["role"] or ""}
+    notes = {r["char_id"]: r["note"] or "" for r in
+             s.q("SELECT char_id, note FROM sh_memory WHERE user_id=?", [uid])}
     reviews: dict[str, list] = {}
     rows = s.q(
         "SELECT r.*, u.name AS user_name FROM sh_reviews r JOIN sh_users u ON u.id=r.user_id "
@@ -227,6 +237,7 @@ def me_payload(user: dict) -> dict:
         "reviews": reviews, "comments": comments,
         "chat": {"affinity": affinity, "unlocked": unlocked, "fav": fav, "custom": custom,
                  "sessions": _sessions_payload(uid),
+                 "persona": persona, "notes": notes,
                  "settings": (st.get("chat") or {}).get("settings") or {},
                  "commentLikes": {}},
         "gifts": _gifts(uid), "events": events, "usedCoupons": used_coupons,
@@ -295,23 +306,42 @@ def api_tts_voices():
 
 
 @app.get("/api/tts")
-async def api_tts(text: str, voice: str = "", tone: str = "warm", rate: str = "", pitch: str = ""):
-    """낭독 MP3. 오디오툰·쇼츠·보이스톡이 모두 이 길로 소리를 받습니다."""
+async def api_tts(text: str, voice: str = "", tone: str = "warm", rate: str = "", pitch: str = "",
+                  engine: str = ""):
+    """낭독 MP3. 오디오툰·쇼츠·보이스톡이 모두 이 길로 소리를 받습니다.
+
+    지문(*...*)은 읽지 않고, 문장부호로 끊어 문장마다 속도·음높이·쉼을 다르게 줍니다.
+    Gemini TTS 가 되면 감정 연기를, 안 되면 edge-tts + 후처리로 내려갑니다.
+    """
     sentence = tts.clean_text(text)
     if not sentence:
         raise HTTPException(400, "읽을 문장이 없어요")
-    data = await tts.synth(sentence, voice, tone, rate, pitch)
+    data, used, nseg = await tts.synth(sentence, voice, tone, rate, pitch, engine)
     if not data:
         raise HTTPException(503, "음성을 만들지 못했어요")
-    v, r, p = tts.params(voice, tone, rate, pitch)
+    v, preset = tts.params(voice, tone)
     etag = '"%s"' % hashlib.sha1(data).hexdigest()[:24]
-    return Response(content=data, media_type="audio/mpeg", headers={
+    headers = {
         "Cache-Control": "public, max-age=604800, immutable",
         "ETag": etag,
         "X-TTS-Voice": v,
-        "X-TTS-Rate": r,
-        "X-TTS-Pitch": p,
-    })
+        "X-TTS-Tone": (tone or "warm"),
+        "X-TTS-Engine": used,
+        "X-TTS-Segments": str(nseg),
+        "Access-Control-Expose-Headers": "X-TTS-Engine, X-TTS-Voice, X-TTS-Segments, X-TTS-Tone",
+    }
+    return Response(content=data, media_type="audio/mpeg", headers=headers)
+
+
+@app.get("/api/tts/preview")
+async def api_tts_preview(text: str = "", voice: str = "", tone: str = "warm", engine: str = ""):
+    """음성 진단용 — 길이·크기·엔진을 함께 돌려줍니다(운영 점검)."""
+    sentence = tts.clean_text(text or "오늘 밤은 유난히 별이 많이 떨어져서, 혼자 심기엔 조금 외로웠어요.")
+    data, used, nseg = await tts.synth(sentence, voice, tone, "", "", engine)
+    if not data:
+        return {"ok": False, "engine": used, "segments": nseg}
+    return {"ok": True, "engine": used, "segments": nseg, "bytes": len(data),
+            "duration": round(tts.duration_of(data), 2), "text": sentence}
 
 
 # ---------------------------------------------------------------- auth
@@ -414,7 +444,8 @@ def api_put_state(body: dict, sh_sid: str | None = Cookie(default=None)):
     s = store()
     chat = body.get("chat") or {}
     clean = {
-        "chat": {"settings": chat.get("settings") or {}, "fav": chat.get("fav") or []},
+        "chat": {"settings": chat.get("settings") or {}, "fav": chat.get("fav") or [],
+                 "persona": chat.get("persona") or {}, "notes": chat.get("notes") or {}},
         "loggedIn": True,
         "name": _clean(body.get("name"), 12) or u["name"],
         "avatar": _clean(body.get("avatar"), 30) or (u["avatar"] or "byeolbam"),
@@ -456,6 +487,17 @@ def api_put_state(body: dict, sh_sid: str | None = Cookie(default=None)):
     for cid in chat.get("fav") or []:
         s.upsert("sh_char_favs", {"user_id": uid, "char_id": str(cid), "created_at": now_iso()},
                  ["user_id", "char_id"], [])
+    persona = chat.get("persona") or {}
+    if isinstance(persona, dict) and (persona.get("name") or persona.get("role")):
+        s.upsert("sh_persona", {"user_id": uid, "name": _clean(persona.get("name"), 16),
+                                "role": _clean(persona.get("role"), 60), "updated_at": now_iso()},
+                 ["user_id"], ["name", "role", "updated_at"])
+    notes = chat.get("notes") or {}
+    if isinstance(notes, dict):
+        for cid, note in notes.items():
+            s.upsert("sh_memory", {"user_id": uid, "char_id": str(cid)[:40],
+                                   "note": _clean(note, 600), "updated_at": now_iso()},
+                     ["user_id", "char_id"], ["note", "updated_at"])
     for item in chat.get("custom") or []:
         if not isinstance(item, dict) or not item.get("id"):
             continue
@@ -467,8 +509,11 @@ def api_put_state(body: dict, sh_sid: str | None = Cookie(default=None)):
             "theme_name": _clean(item.get("themeName"), 30),
             "tags": ",".join(_clean(t, 20) for t in (item.get("tags") or [])[:5]),
             "voice_id": _clean(item.get("voiceId"), 40),
+            "art": _clean(item.get("art"), 40), "tone": _clean(item.get("tone"), 40),
+            "quote": _clean(item.get("quote"), 60), "intro": _clean(item.get("intro"), 160),
             "created_at": now_iso(),
-        }, ["id"], ["name", "rel", "role", "greeting", "prompt", "genre", "theme", "theme_name", "tags", "voice_id"])
+        }, ["id"], ["name", "rel", "role", "greeting", "prompt", "genre", "theme", "theme_name",
+                    "tags", "voice_id", "art", "tone", "quote", "intro"])
     return {"ok": True}
 
 
@@ -728,7 +773,21 @@ def api_chat_send(body: dict, sh_sid: str | None = Cookie(default=None)):
                               "char_name": cname, "role": "u", "narr": "", "text": text,
                               "source": "user", "created_at": now_iso()})
     history = sess.get("msgs") if isinstance(sess.get("msgs"), list) else []
-    out = ai.reply(char, body.get("scenario") or {}, text, history, tone)
+    persona = body.get("persona") if isinstance(body.get("persona"), dict) else {}
+    if not (persona or {}).get("name"):
+        prow = s.one("SELECT name, role FROM sh_persona WHERE user_id=?", [uid])
+        if prow:
+            persona = {"name": prow["name"] or "", "role": prow["role"] or ""}
+    memory = _clean(body.get("memory"), 600)
+    if not memory:
+        mrow = s.one("SELECT note FROM sh_memory WHERE user_id=? AND char_id=?", [uid, cid])
+        memory = (mrow or {}).get("note") or ""
+    try:
+        aff = int(body.get("affinity") or 0)
+    except Exception:
+        aff = 0
+    out = ai.reply(char, body.get("scenario") or {}, text, history, tone,
+                   persona=persona, memory=memory, affinity=aff)
     if out:
         s.insert("sh_chat_msgs", {"id": new_id(), "session_id": sid, "user_id": uid, "char_id": cid,
                                   "char_name": cname, "role": "c", "narr": out.get("n", ""),

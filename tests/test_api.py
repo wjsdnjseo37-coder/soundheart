@@ -214,8 +214,8 @@ def test_tts_returns_mpeg(monkeypatch):
     """낭독 MP3 — 실제 신경망 호출은 가짜로 바꾸고 응답 형식·캐시를 확인합니다."""
     fake = b"\xff\xf3\x64\xc4" + b"\x00" * 4000
 
-    async def _synth(text, voice="", tone="warm", rate="", pitch=""):
-        return fake
+    async def _synth(text, voice="", tone="warm", rate="", pitch="", engine=""):
+        return fake, "edge+master", 2
 
     monkeypatch.setattr(appmod.tts, "synth", _synth)
     r = client.get("/api/tts", params={"text": "비가 오는 날엔 유난히 누군가가 보고 싶어지지 않나요", "tone": "calm"})
@@ -229,10 +229,10 @@ def test_tts_returns_mpeg(monkeypatch):
 def test_tts_params_and_clean():
     import server.tts as T
     assert T.clean_text("*창밖을 본다* 비가 오네요.") == "비가 오네요."
-    v, r, p = T.params("nope", "sleepy", "", "")
-    assert v == "ko-KR-SunHiNeural" and r == "-18%" and p == "-6Hz"
-    v, r, p = T.params("ko-KR-InJoonNeural", "warm", "..", "x")
-    assert v == "ko-KR-InJoonNeural" and r == "-6%"
+    v, preset = T.params("nope", "sleepy", "", "")
+    assert v == "ko-KR-SunHiNeural" and preset["rate"] == -14 and preset["pitch"] == -5
+    v, preset = T.params("ko-KR-InJoonNeural", "warm", "..", "x")
+    assert v == "ko-KR-InJoonNeural" and preset["rate"] == -3
     assert len(T.clean_text("가" * 1000)) == T.MAX_CHARS
 
 
@@ -241,12 +241,12 @@ def test_tts_live_edge():
     import asyncio
     import server.tts as T
     try:
-        data = asyncio.run(T.synth("오늘 하루도 수고했어요."))
+        data, engine, segs = asyncio.run(T.synth("오늘 하루도 수고했어요."))
     except Exception:
         pytest.skip("edge-tts 네트워크 없음")
     if not data:
         pytest.skip("edge-tts 응답 없음")
-    assert len(data) > 2000 and data[:2] in (b"\xff\xf3", b"\xff\xfb", b"ID")
+    assert len(data) > 2000 and data[:3] in (b"\xff\xf3", b"\xff\xfb", b"ID3")
 
 
 def test_work_delete_owner_and_admin(monkeypatch):

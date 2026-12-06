@@ -238,7 +238,27 @@ CREATE INDEX IF NOT EXISTS sh_msg_session_idx ON sh_chat_msgs (session_id, creat
 CREATE INDEX IF NOT EXISTS sh_msg_char_idx ON sh_chat_msgs (char_id, created_at);
 CREATE INDEX IF NOT EXISTS sh_review_work_idx ON sh_reviews (work_id, created_at);
 CREATE INDEX IF NOT EXISTS sh_comment_char_idx ON sh_char_comments (char_id, created_at);
+CREATE TABLE IF NOT EXISTS sh_persona (
+  user_id TEXT PRIMARY KEY,
+  name TEXT,
+  role TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sh_memory (
+  user_id TEXT NOT NULL,
+  char_id TEXT NOT NULL,
+  note TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, char_id)
+);
 """
+# 기존 DB에 뒤늦게 더한 칸 — 있으면 조용히 넘어갑니다(SQLite/PostgreSQL 공통)
+MIGRATIONS = [
+    "ALTER TABLE sh_characters ADD COLUMN art TEXT",
+    "ALTER TABLE sh_characters ADD COLUMN tone TEXT",
+    "ALTER TABLE sh_characters ADD COLUMN quote TEXT",
+    "ALTER TABLE sh_characters ADD COLUMN intro TEXT",
+]
 
 
 class Store:
@@ -347,6 +367,11 @@ class Store:
         stmts = [s.strip() for s in SCHEMA.split(";") if s.strip()]
         for stmt in stmts:
             self.x(stmt)
+        for stmt in MIGRATIONS:
+            try:
+                self.x(stmt)
+            except Exception:
+                pass
 
 
 _store: Store | None = None
