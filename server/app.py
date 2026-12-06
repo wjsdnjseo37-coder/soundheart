@@ -661,6 +661,21 @@ def _rate_ok(uid: str, limit=40, window=60) -> bool:
     return True
 
 
+@app.get("/api/chat/ranking")
+def api_chat_ranking(days: int = 7, limit: int = 10):
+    """요즘 가장 많이 대화한 캐릭터 — DB(sh_chat_msgs) 집계."""
+    s = store()
+    since = (datetime.now(KST) - timedelta(days=max(1, min(90, days)))).replace(microsecond=0).isoformat()
+    rows = s.q(
+        "SELECT char_id, char_name, COUNT(*) AS n FROM sh_chat_msgs "
+        "WHERE role='c' AND created_at>=? GROUP BY char_id, char_name ORDER BY n DESC LIMIT ?",
+        [since, max(1, min(50, limit))])
+    total = s.one("SELECT COUNT(*) AS n FROM sh_chat_msgs WHERE role='c' AND created_at>=?", [since])
+    return {"ok": True, "days": days, "total": int((total or {"n": 0})["n"]),
+            "ranking": [{"charId": r["char_id"], "name": r["char_name"] or r["char_id"],
+                         "messages": int(r["n"])} for r in rows]}
+
+
 @app.get("/api/chat/live")
 def api_chat_live(limit: int = 12):
     """캐릭터들이 방금 나눈 대사 — 로비의 실시간 대화 피드."""

@@ -88,6 +88,16 @@
   const affOf = (id) => cs().affinity[id] || 0;
   const unlockedOf = (id) => cs().unlocked[id] || {};
   const collectionPct = (c) => Math.round((Object.keys(unlockedOf(c.id)).length / c.cards.length) * 100);
+  // 이번 주 컬렉션 할인 — 매주 바뀌는 캐릭터(결정적 계산)
+  function weekNo() { return Math.floor(Date.now() / 604800000); }
+  function discountOf(c) {
+    if (!c) return 1;
+    const key = String(c.id) + weekNo();
+    let n = 0;
+    for (let i = 0; i < key.length; i++) n = (n + key.charCodeAt(i) * (i + 5)) % 101;
+    return n % 4 === 0 ? 0.7 : 1;
+  }
+  const salePrice = (c, price) => Math.max(1, Math.round(price * discountOf(c)));
   const stageOf = (a) => (a >= 90 ? '마음을 나누는 사이' : a >= 60 ? '다정한 사이' : a >= 30 ? '낯익은 사이' : '첫 만남');
 
   // ---------------- dialogue engine ----------------
@@ -234,6 +244,7 @@
         <img src="${portraitOf(c)}${APP().ASSET_V}" alt="${esc(c.name)}" loading="lazy">
         <span class="ch-card-voice">${c.voice ? ic('mic', 11) + ' 보이스톡' : '텍스트'}</span>
         ${c.custom ? '<span class="ch-card-new mine">MY</span>' : '<span class="ch-card-new">NEW</span>'}
+        ${discountOf(c) < 1 ? '<span class="ch-card-sale">컬렉션 30%</span>' : ''}
       </a>
       <div class="ch-card-body">
         <a class="ch-card-name" href="#/char/${c.id}">${esc(c.name)}<span>${esc(c.role)}</span></a>
@@ -311,6 +322,22 @@
         <div class="ch-live-list" id="chLive">${liveRowsHTML(1, g)}</div>
       </section>
 
+      <section class="section ch-sec">
+        <div class="section-head">
+          <h2 class="section-title"><span class="dot"></span>대화 랭킹 TOP 7 <span class="count">주간</span></h2>
+          <span class="ch-sec-note">DB에 쌓인 실제 대화 수</span>
+        </div>
+        <div class="ch-live-list" id="chRanking"><div class="clf-skel">랭킹을 불러오는 중…</div></div>
+      </section>
+
+      <section class="section ch-sec">
+        <div class="section-head">
+          <h2 class="section-title"><span class="dot"></span>이번 주 컬렉션 할인 <span class="count" style="color:var(--pink-2)">30%</span></h2>
+          <span class="ch-sec-note">매주 월요일 바뀌어요</span>
+        </div>
+        <div class="ch-grid">${listFor(g).filter((c) => discountOf(c) < 1).slice(0, 4).map(charCardHTML).join('') || '<div class="empty-state">이번 주는 이 장르에 할인 캐릭터가 없어요.</div>'}</div>
+      </section>
+
       ${custom.length ? `<section class="section ch-sec">
         <div class="section-head"><h2 class="section-title"><span class="dot"></span>내가 만든 캐릭터 <span class="count">${custom.length}</span></h2></div>
         <div class="ch-grid">${custom.map(customAsChar).map(charCardHTML).join('')}</div>
@@ -361,6 +388,36 @@
     const cr = document.getElementById('chCreate');
     if (cr) cr.addEventListener('click', openCreate);
     loadLiveFeed();
+    loadRanking();
+  }
+  async function loadRanking() {
+    const box = document.getElementById('chRanking');
+    if (!box || !window.SH_API || !SH_API.online()) return;
+    try {
+      const r = await SH_API.chatRanking();
+      const rows = (r && r.ranking) || [];
+      if (!rows.length) {
+        box.innerHTML = '<div class="empty-state">아직 쌓인 대화가 없어요. 첫 대화의 주인공이 되어 보세요.</div>';
+        return;
+      }
+      box.innerHTML = rows.map((x, i) => {
+        const c = charById(x.charId);
+        const name = c ? c.name : (x.name || '캐릭터');
+        const role = c ? c.role : '나만의 캐릭터';
+        const av = c ? portraitOf(c) : 'assets/chat/portrait-rain.jpg';
+        return `<a class="ch-live-row rank" href="${c ? '#/char/' + c.id : '#/chat'}">
+          <span class="rank-no ${i < 3 ? 'top' : ''}">${i + 1}</span>
+          <img src="${av}${APP().ASSET_V}" alt="" loading="lazy">
+          <span class="clr-body">
+            <span class="clr-name">${esc(name)} <em>${esc(role)}</em></span>
+            <span class="clr-line">이번 주 대화 <b>${fmtNum(x.messages)}</b>회${r.total ? ` · 전체 ${fmtNum(r.total)}회` : ''}</span>
+          </span>
+          <span class="clr-go">대화하기</span>
+        </a>`;
+      }).join('');
+    } catch (e) {
+      box.innerHTML = '<div class="empty-state">랭킹을 불러오지 못했어요.</div>';
+    }
   }
   let liveTimer = null;
   function loadLiveFeed() {
@@ -426,7 +483,8 @@
     const card = c.cards[i];
     const a = affOf(c.id);
     if (a >= card.need) return '해금하기';
-    return `🔒 호감도 ${card.need}% · ${card.price}코인으로 열기`;
+    const p = salePrice(c, card.price);
+    return `🔒 호감도 ${card.need}% · ${p}코인으로 열기${p < card.price ? ' (30% 할인)' : ''}`;
   }
 
   function viewDetail(id) {
@@ -649,13 +707,13 @@
     // 코인 해금
     APP().openModal(`<button class="modal-close" data-close>${ic('close', 18)}</button>
       <h3>${esc(card.t)}</h3>
-      <p>이 장면은 아직 잠겨 있어요. 대화로 호감도를 <b>${card.need}%</b>까지 올리면 무료로 열리고, 지금은 <b>${card.price}코인</b>으로 바로 열 수 있어요.</p>
+      <p>이 장면은 아직 잠겨 있어요. 대화로 호감도를 <b>${card.need}%</b>까지 올리면 무료로 열리고, 지금은 <b>${salePrice(c, card.price)}코인</b>으로 바로 열 수 있어요.${discountOf(c) < 1 ? ' 이번 주 30% 할인 중!' : ''}</p>
       <div class="unlock-row">
         <div>현재 호감도<div class="u-bal">${aff}%</div></div>
-        <div class="u-price">${card.price}코인</div>
+        <div class="u-price">${discountOf(c) < 1 ? `<s style="color:var(--dim);font-weight:400;margin-right:6px">${card.price}</s>` : ''}${salePrice(c, card.price)}코인</div>
       </div>
       <div class="modal-actions">
-        <button class="btn-pink" id="colCoin">${card.price}코인으로 해금</button>
+        <button class="btn-pink" id="colCoin">${salePrice(c, card.price)}코인으로 해금</button>
         <button class="btn-line" data-close>나중에</button>
       </div>`);
     const btn = document.getElementById('colCoin');
@@ -663,12 +721,12 @@
       btn.disabled = true;
       try {
         if (window.SH_API && SH_API.online()) {
-          const r = await SH_API.spend(card.price, 'collection', c.id + ':' + i);
+          const r = await SH_API.spend(salePrice(c, card.price), 'collection', c.id + ':' + i);
           APP().applyCoins(r.coins);
         } else {
           if (!APP().state.loggedIn) { APP().closeModal(); toast('코인으로 해금하려면 로그인이 필요해요'); location.hash = '#/login'; return; }
-          if (APP().state.coins < card.price) { toast('코인이 부족해요. 출석체크로 30코인을 받아보세요'); btn.disabled = false; return; }
-          APP().state.coins -= card.price;
+          if (APP().state.coins < salePrice(c, card.price)) { toast('코인이 부족해요. 출석체크로 30코인을 받아보세요'); btn.disabled = false; return; }
+          APP().state.coins -= salePrice(c, card.price);
         }
         const s2 = cs();
         s2.unlocked[c.id] = Object.assign({}, s2.unlocked[c.id], { [i]: true });

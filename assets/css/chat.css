@@ -464,3 +464,14 @@
   .rt-col-bar { height: 4px; }
   .rt-name { min-width: 44px; }
 }
+
+/* 주간 랭킹 · 컬렉션 할인 (2026-12-06 실서비스) */
+.ch-card-sale {
+  position: absolute; left: 8px; bottom: 8px; background: rgba(255,45,120,.92); color: #fff;
+  font-size: 10.5px; font-weight: 800; padding: 3px 7px; border-radius: 6px; letter-spacing: -.01em;
+}
+.ch-live-row.rank .rank-no {
+  flex: 0 0 22px; text-align: center; font-size: 13px; font-weight: 800; color: var(--dim);
+}
+.ch-live-row.rank .rank-no.top { color: var(--pink-2); }
+.ch-live-row.rank .clr-line b { color: var(--text); }

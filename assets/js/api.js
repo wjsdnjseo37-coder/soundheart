@@ -127,6 +127,7 @@ window.SH_API = (() => {
   }
   async function chatSend(payload) { await ensure(); return call('/api/chat/send', { method: 'POST', body: payload }); }
   async function chatLive(limit) { return call('/api/chat/live?limit=' + (limit || 12)); }
+  async function chatRanking() { if (!online()) return null; try { return await call('/api/chat/ranking'); } catch (e) { return null; } }
   async function newSession(body) { if (!online()) return null; try { await ensure(); return call('/api/chat/sessions', { method: 'POST', body }); } catch (e) { return null; } }
   async function addReview(workId, stars, body) { await ensure(); return call('/api/works/' + encodeURIComponent(workId) + '/reviews', { method: 'POST', body: { stars, body } }); }
   async function delReview(id) { await ensure(); return call('/api/reviews/' + encodeURIComponent(id), { method: 'DELETE' }); }
@@ -138,7 +139,7 @@ window.SH_API = (() => {
 
   return {
     boot, ensure, refresh, save, flush, login, register, demo, logout,
-    attendance, redeemCoupon, claimGift, joinEvent, spend, chatSend, chatLive, newSession,
+    attendance, redeemCoupon, claimGift, joinEvent, spend, chatSend, chatLive, chatRanking, newSession,
     addReview, delReview, addComment, likeComment, publishWork, listWorks,
     get mode() { return state.mode; },
     get user() { return state.user; },
