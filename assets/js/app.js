@@ -2019,6 +2019,15 @@
       const { route } = parseHash();
       if (route !== 'chatroom' && route !== 'play') render();
     };
+    // 서버 연결이 첫 화면보다 늦게 확인된 경우(익명 방문) 한 번 다시 그립니다.
+    let bootRendered = false;
+    SH_API.onReady = (me) => {
+      if (bootRendered) return;
+      bootRendered = true;
+      const { route } = parseHash();
+      if (route === 'chatroom' || route === 'play') return;
+      if (!(me && me.loggedIn)) render();
+    };
     SH_API.boot().then((me) => {
       if (window.SH_AUDIO) { try { A.setNeural(SH_API.online()); } catch (e) {} }
       if (me && me.loggedIn) {

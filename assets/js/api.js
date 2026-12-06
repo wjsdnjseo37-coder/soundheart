@@ -9,6 +9,7 @@ window.SH_API = (() => {
   let saveTimer = null;
   let pending = null;
   let meHandler = null;
+  let readyHandler = null;
   let saveSeq = 0;
 
   function online() { return state.mode !== 'offline'; }
@@ -46,14 +47,16 @@ window.SH_API = (() => {
   }
 
   async function boot() {
+    let me = null;
     try {
-      const me = await call('/api/me');
+      me = await call('/api/me');
       apply(me);
-      return me;
     } catch (e) {
       state.mode = 'offline';
-      return null;
+      me = null;
     }
+    if (readyHandler) { try { readyHandler(me); } catch (e) {} }
+    return me;
   }
 
   /** 로그인 없이 쓰던 사람이 처음으로 저장이 필요한 일(좋아요·출석·대화)을 할 때 게스트 계정을 만듭니다. */
@@ -146,5 +149,6 @@ window.SH_API = (() => {
     online, loggedIn,
     set onMe(fn) { meHandler = fn; },
     get onMe() { return meHandler; },
+    set onReady(fn) { readyHandler = fn; },
   };
 })();
