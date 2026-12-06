@@ -937,10 +937,11 @@
     if (room.auto >= 12) { toast('자동대화를 잠시 멈췄어요. 계속하려면 다시 눌러 주세요'); cs().settings.auto = false; save(); return; }
     const chips = chipsFor(room.c, room.lastIntent || 'default');
     if (!chips.length) return;
+    const pick = chips[room.auto % chips.length];
     const t = setTimeout(() => {
       if (!room || room.leave || !cs().settings.auto) return;
       room.auto += 1;
-      sendText(chips[0], true);
+      sendText(pick, true);
     }, 2600);
     room.timers.push(t);
   }
