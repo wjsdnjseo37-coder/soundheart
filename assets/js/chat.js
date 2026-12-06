@@ -721,6 +721,8 @@
     const s = cs().settings;
     room = { c, sess, typing: 0, timers: [], auto: 0, leave: false };
     scrollToBottom(false);
+    setTimeout(() => { if (room) scrollToBottom(false); }, 220);
+    setTimeout(() => { if (room) scrollToBottom(false); }, 700);
     renderChips();
 
     const sendBtn = document.getElementById('chatSend');

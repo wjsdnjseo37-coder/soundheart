@@ -457,3 +457,10 @@
   .rt-col { min-width: 58px; }
   .rt-name span { max-width: 92px; }
 }
+
+@media (max-width: 720px) {
+  .rt-col span { display: none; }
+  .rt-col { min-width: 46px; }
+  .rt-col-bar { height: 4px; }
+  .rt-name { min-width: 44px; }
+}
