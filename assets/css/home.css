@@ -488,7 +488,7 @@ body { background: var(--bg); }
   .hp-foot { font-size: 9.5px; }
   .creator-card .cc-tag { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .rt-persona { max-width: 92px; font-size: 9px; }
-  .rt-aff { width: 74px; }
+  .rt-aff { width: 88px; }
   .vn-narr { font-size: 11px; max-width: 92%; }
   .bottom-nav { height: 56px; }
 }
@@ -525,8 +525,8 @@ body { background: var(--bg); }
 }
 
 @media (max-width: 720px) {
-  .room-top #roomInfo { display: none; }
   .room-top #roomPersona { display: none; }
+  .room-top #roomInfo { display: grid; }
   .room-top { gap: 6px; }
   .vn-narr { text-align: left; font-style: italic; }
 }
