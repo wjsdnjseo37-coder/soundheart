@@ -1,7 +1,7 @@
 /* 사운드하트 — 앱 라우터 · 화면 · 플레이어 */
 (() => {
   'use strict';
-  const ASSET_V = '?v=22';
+  const ASSET_V = '?v=23';
   const D = window.SH_DATA;
   const A = window.SH_AUDIO;
   const $ = (s, r = document) => r.querySelector(s);
@@ -60,6 +60,7 @@
     loggedIn: false, name: '게스트', avatar: 'byeolbam', coins: 0,
     likes: [], follows: [], unlocks: {}, reviews: {}, shortsLikes: [],
     attendance: { last: null, streak: 0, days: [] },
+    gifts: [], events: [], usedCoupons: [], artistWorks: [], account: null,
     chat: {
       fav: [], affinity: {}, unlocked: {}, sessions: {}, active: {}, custom: [], comments: {},
       commentLikes: {}, settings: { chips: true, auto: false, voice: false, tone: 'warm' },
@@ -76,7 +77,104 @@
       });
     } catch (e) { return JSON.parse(JSON.stringify(DEFAULT_STATE)); }
   }
-  function save() { try { localStorage.setItem(SKEY, JSON.stringify(state)); } catch (e) {} }
+  function save() {
+    try { localStorage.setItem(SKEY, JSON.stringify(state)); } catch (e) {}
+    if (window.SH_API) { try { SH_API.save(state); } catch (e) {} }
+  }
+
+  // ---------------- 서버 상태 반영 ----------------
+  // 로그인·체험 계정으로 들어오면 서버(DB)에 쌓인 내 기록을 화면 상태에 합칩니다.
+  function applyMe(me) {
+    if (!me || !me.user) return;
+    state.loggedIn = true;
+    state.name = me.user.name || state.name;
+    state.avatar = me.user.avatar || state.avatar;
+    state.coins = Number(me.user.coins || 0);
+    state.likes = me.likes || [];
+    state.follows = me.follows || [];
+    state.shortsLikes = me.shortsLikes || [];
+    state.unlocks = me.unlocks || {};
+    state.attendance = me.attendance || { last: null, streak: 0, days: [] };
+    if (me.reviews) state.reviews = me.reviews;
+    serverComments = me.comments || {};
+    state.gifts = me.gifts || [];
+    state.events = me.events || [];
+    state.usedCoupons = me.usedCoupons || [];
+    state.artistWorks = me.artistWorks || [];
+    state.account = me.user;
+    if (!state.chat || typeof state.chat !== 'object') state.chat = {};
+    const chat = me.chat || {};
+    state.chat.affinity = chat.affinity || {};
+    state.chat.unlocked = chat.unlocked || {};
+    state.chat.fav = chat.fav || [];
+    state.chat.custom = chat.custom || [];
+    if (chat.settings && Object.keys(chat.settings).length) {
+      state.chat.settings = Object.assign({ chips: true, auto: false, voice: false, tone: 'warm' }, chat.settings);
+    }
+    if (chat.sessions) {
+      const merged = Object.assign({}, state.chat.sessions || {});
+      Object.keys(chat.sessions).forEach((cid) => {
+        const fromServer = chat.sessions[cid] || [];
+        const local = merged[cid] || [];
+        const ids = {};
+        const out = [];
+        fromServer.forEach((s) => { ids[s.id] = true; out.push(s); });
+        local.forEach((s) => { if (!ids[s.id]) out.push(s); });
+        merged[cid] = out;
+      });
+      state.chat.sessions = merged;
+      const active = state.chat.active || {};
+      Object.keys(chat.sessions).forEach((cid) => {
+        if (!active[cid] && chat.sessions[cid][0]) active[cid] = chat.sessions[cid][0].id;
+      });
+      state.chat.active = active;
+    }
+    try { localStorage.setItem(SKEY, JSON.stringify(state)); } catch (e) {}
+    refreshHeader();
+    renderNav();
+    mergeUserWorks(me.artistWorks || []);
+  }
+  let serverComments = {};
+  function commentsFor(charId) { return serverComments[charId] || null; }
+  function commentsOf() { return serverComments; }
+  function setServerComments(map) { serverComments = map || {}; }
+  function setCharComments(charId, list) { serverComments = Object.assign({}, serverComments, { [charId]: list || [] }); }
+  function applyCoins(n) { state.coins = Number(n || 0); refreshHeader(); }
+  function meLoaded() { return !!(window.SH_API && SH_API.loggedIn()); }
+
+  /** 크리에이터 스튜디오에서 올린 작품을 목록(신작·검색·장르·TOP100)에 합칩니다. */
+  const USER_WORKS = [];
+  function mergeUserWorks(list) {
+    (list || []).forEach((w) => {
+      if (!w || !w.episodes || !w.episodes.length) return;
+      if (D.byId(w.id)) return;
+      const dur = String(w.episodes[0].minutes || 8) === '0' ? 480 : (w.episodes[0].minutes || 8) * 60;
+      const work = {
+        id: w.id, title: w.title, genre: w.genre || 'healing', type: '음성', creator: 'studio',
+        cover: w.cover || 'after-spring-rain', scene: 'room',
+        desc: w.desc || '크리에이터 스튜디오에서 등록한 작품입니다.',
+        tags: ['창작', '스튜디오'], views: 0, likes: 0, dur: dur, price: 0,
+        createdAt: new Date().toISOString().slice(0, 10), badge: 'NEW', studio: true,
+        authorName: w.author || '',
+        episodes: w.episodes.map((e, i) => ({
+          n: e.n, title: e.title, dur: Math.max(60, (e.minutes || 8) * 60), price: 0,
+        })),
+        script: (w.episodes[0].body || w.desc || '').split(/(?<=[.!?。])\s+/).filter(Boolean)
+          .map((text, k, arr) => ({ at: Math.round((k / Math.max(1, arr.length)) * dur), text })),
+        sceneLabel: '방 안 · 난로',
+      };
+      if (!work.script.length) work.script = [{ at: 0, text: work.desc }];
+      D.WORKS.unshift(work);
+      USER_WORKS.push(work);
+    });
+  }
+  async function loadStudioWorks() {
+    if (!window.SH_API || !SH_API.online()) return;
+    try {
+      const list = await SH_API.listWorks();
+      if (list && list.length) mergeUserWorks(list);
+    } catch (e) {}
+  }
   const THEME_KEY = 'soundheart.theme';
   function applyTheme(t) {
     document.documentElement.setAttribute('data-theme', t);
@@ -111,13 +209,18 @@
       { id: 'genres', label: '장르', icon: 'genre', href: '#/genres' },
       { id: 'shorts', label: '쇼츠', icon: 'shorts', href: '#/shorts', pill: 'NEW', pillClass: 'mint' },
       { id: 'chat', label: '채팅', icon: 'chat', href: '#/chat', pill: 'AI', pillClass: '' },
+      { id: 'discount', label: '할인관', icon: 'coin', href: '#/discount', pill: '~50%', pillClass: 'mint' },
       { id: 'creators', label: '크리에이터', icon: 'creators', href: '#/creators' },
+      { id: 'studio', label: '스튜디오', icon: 'mic', href: '#/studio', pill: 'OPEN', pillClass: '' },
     ]},
     { label: '나의 활동', items: [
       { id: 'attendance', label: '출석체크', icon: 'attendance', href: '#/attendance', pill: '+30', pillClass: '' },
+      { id: 'gifts', label: '선물함', icon: 'heart', href: '#/gifts' },
+      { id: 'coupons', label: '쿠폰 등록', icon: 'coin', href: '#/coupons' },
       { id: 'my', label: '내 서재', icon: 'user', href: '#/my' },
     ]},
     { label: '소식', items: [
+      { id: 'events', label: '이벤트', icon: 'new', href: '#/events' },
       { id: 'notices', label: '공지사항', icon: 'notice', href: '#/notices' },
       { id: 'help', label: '고객센터', icon: 'help', href: '#/help' },
     ]},
@@ -680,14 +783,19 @@
     { name: '잠의정원', stars: 4, text: '10분만 듣고 자려다가 끝까지 들었어요. 2화도 바로 해금했습니다.', date: '2026.11.24' },
   ];
   function reviewsFor(w) {
-    const idx = Number(w.id.slice(1)) % SEED_REVIEWS.length;
-    const seeds = [SEED_REVIEWS[idx], SEED_REVIEWS[(idx + 2) % SEED_REVIEWS.length], SEED_REVIEWS[(idx + 4) % SEED_REVIEWS.length]];
+    const num = Number(String(w.id).replace(/\D/g, '').slice(0, 6)) || 0;
+    const idx = Math.abs(num) % SEED_REVIEWS.length;
+    const seeds = [SEED_REVIEWS[idx], SEED_REVIEWS[(idx + 2) % SEED_REVIEWS.length],
+      SEED_REVIEWS[(idx + 4) % SEED_REVIEWS.length]].filter(Boolean);
     return [...(state.reviews[w.id] || []), ...seeds];
   }
 
   function playView(w, epIdx) {
     const ep = w.episodes[epIdx] || w.episodes[0];
-    const c = D.creatorById(w.creator);
+    const c = D.creatorById(w.creator) || {
+      id: w.creator, name: w.authorName || '크리에이터 스튜디오', avatar: 'byeolbam',
+      tagline: '사운드하트 크리에이터', followers: 0, since: '', bio: '',
+    };
     const liked = state.likes.includes(w.id);
     const followed = state.follows.includes(c.id);
     const unlocked = ep.price === 0 || state.unlocks[`${w.id}:${ep.n}`];
@@ -944,7 +1052,21 @@
       const { s, idx } = this.currentLine();
       if (idx >= 0) this.speakText(s[idx].text);
     }
-    speakText(t) { A.speak(`${t}`, this.rate); }
+    speakText(t) {
+      const pace = this.rate && Math.abs(this.rate - 1) > .01
+        ? (this.rate > 1 ? '+' : '-') + Math.round(Math.abs(this.rate - 1) * 100) + '%'
+        : '';
+      A.speak(t, this.rate, {
+        voice: voiceForWork(this.work),
+        tone: toneForScene(this.work.scene),
+        rateStr: pace,
+        engine: A.engine,
+      });
+      const { s, idx } = this.currentLine();
+      if (idx >= 0 && s[idx + 1]) {
+        A.neural.prefetch(s[idx + 1].text, { voice: voiceForWork(this.work), tone: toneForScene(this.work.scene) });
+      }
+    }
     renderTime() {
       this.seek.value = String(this.time);
       this.timeEl.textContent = `${fmtTime(this.time)} / ${fmtTime(this.ep.dur)}`;
@@ -963,6 +1085,21 @@
   }
 
   let pendingAutoplay = false;
+  // 작품·장면에 맞는 목소리와 분위기(실서비스 음성)
+  const NARRATOR_VOICES = ['ko-KR-SunHiNeural', 'ko-KR-SunHiNeural', 'ko-KR-InJoonNeural'];
+  function voiceForWork(w) {
+    if (!w) return NARRATOR_VOICES[0];
+    let n = 0;
+    const key = String(w.id) + String(w.genre || '');
+    for (let i = 0; i < key.length; i++) n = (n + key.charCodeAt(i) * (i + 3)) % 97;
+    if (w.genre === 'romance' && n % 2 === 0) return 'ko-KR-InJoonNeural';
+    return NARRATOR_VOICES[n % NARRATOR_VOICES.length];
+  }
+  function toneForScene(scene) {
+    return ({ rain: 'sleepy', night: 'sleepy', snow: 'sleepy', library: 'calm',
+      fire: 'calm', ocean: 'calm', forest: 'warm', aurora: 'calm',
+      cafe: 'warm', city: 'calm', room: 'warm', garden: 'warm' }[scene]) || 'calm';
+  }
   function goPlay(workId, epIdx, autoplay) {
     const target = `#/play/${workId}?ep=${epIdx}`;
     pendingAutoplay = !!autoplay;
@@ -1012,10 +1149,27 @@
       stars = Number(b.dataset.star);
       $$('[data-star]', starsEl).forEach((x) => x.classList.toggle('on', Number(x.dataset.star) <= stars));
     });
-    $('#reviewSubmit').addEventListener('click', () => {
+    $('#reviewSubmit').addEventListener('click', async () => {
       const ta = $('#reviewText');
       const text = ta.value.trim();
       if (!text) { toast('리뷰 내용을 입력해 주세요'); ta.focus(); return; }
+      const btn = $('#reviewSubmit');
+      if (window.SH_API && SH_API.online()) {
+        btn.disabled = true;
+        try {
+          const r = await SH_API.addReview(work.id, stars, text);
+          state.reviews[work.id] = r.reviews || [];
+          save();
+          ta.value = '';
+          $('#reviewList').innerHTML = reviewListHTML(work);
+          $('#rvCount').textContent = reviewsFor(work).length;
+          bindReviewDelete(work);
+          toast('리뷰를 등록했어요');
+        } catch (e) {
+          toast(e.message || '리뷰를 등록하지 못했어요');
+        } finally { btn.disabled = false; }
+        return;
+      }
       const d = new Date();
       const item = { name: state.loggedIn ? state.name : '게스트', stars, text, date: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`, mine: true };
       state.reviews[work.id] = [item, ...(state.reviews[work.id] || [])];
@@ -1029,9 +1183,18 @@
     bindReviewDelete(work);
   }
   function bindReviewDelete(work) {
-    $$('[data-delreview]').forEach((b) => b.addEventListener('click', () => {
+    $$('[data-delreview]').forEach((b) => b.addEventListener('click', async () => {
       const i = Number(b.dataset.delreview);
-      state.reviews[work.id] = (state.reviews[work.id] || []).filter((_, k) => k !== i);
+      const item = reviewsFor(work)[i];
+      b.disabled = true;
+      if (item && item.id && window.SH_API && SH_API.online()) {
+        try {
+          await SH_API.delReview(item.id);
+          state.reviews[work.id] = (state.reviews[work.id] || []).filter((x) => x.id !== item.id);
+        } catch (e) { toast(e.message || '리뷰를 삭제하지 못했어요'); b.disabled = false; return; }
+      } else {
+        state.reviews[work.id] = (state.reviews[work.id] || []).filter((_, k) => k !== i);
+      }
       save();
       $('#reviewList').innerHTML = reviewListHTML(work);
       $('#rvCount').textContent = reviewsFor(work).length;
@@ -1065,7 +1228,22 @@
         <button class="btn-line" data-close>취소</button>
       </div>`);
     const doBtn = $('#doUnlock');
-    if (doBtn) doBtn.addEventListener('click', () => {
+    if (doBtn) doBtn.addEventListener('click', async () => {
+      if (window.SH_API && SH_API.online()) {
+        doBtn.disabled = true;
+        try {
+          const r = await SH_API.spend(ep.price, 'episode', `${work.id}:${ep.n}`);
+          applyCoins(r.coins);
+          state.unlocks[`${work.id}:${ep.n}`] = true;
+          save(); closeModal();
+          toast(`${ep.n}화를 해금했어요`);
+          goPlay(work.id, epIdx, true);
+        } catch (e) {
+          doBtn.disabled = false;
+          toast(e.status === 402 ? '코인이 부족해요. 출석체크로 30코인을 받아보세요' : (e.message || '해금하지 못했어요'));
+        }
+        return;
+      }
       state.coins -= ep.price;
       state.unlocks[`${work.id}:${ep.n}`] = true;
       save(); refreshHeader(); closeModal();
@@ -1075,7 +1253,23 @@
   }
 
   // ---------------- attendance ----------------
-  function checkIn() {
+  async function checkIn() {
+    if (window.SH_API && SH_API.online() && SH_API.loggedIn()) {
+      const btn = $('#attendBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '출석 처리 중…'; }
+      try {
+        const r = await SH_API.attendance();
+        state.attendance = { last: (r.days || []).slice(-1)[0] || todayISO(), streak: r.streak || 1, days: r.days || [] };
+        applyCoins(r.coins);
+        save();
+        render();
+        toast(r.already ? '오늘은 이미 출석했어요' : `출석 완료! ${r.got || 30}코인을 받았어요${(r.got || 0) > 30 ? ' (7일 연속 보너스)' : ''}`);
+      } catch (e) {
+        toast(e.message || '출석을 저장하지 못했어요. 잠시 후 다시 시도해 주세요');
+        render();
+      }
+      return;
+    }
     if (!state.loggedIn) { toast('로그인하면 출석체크를 할 수 있어요'); location.hash = '#/login'; return; }
     const t = todayISO();
     const att = state.attendance;
@@ -1095,30 +1289,180 @@
   }
 
   // ---------------- auth ----------------
+  // ---------------- 할인관 · 선물함 · 이벤트 · 쿠폰 · 스튜디오 ----------------
+  function workFullPrice(w) { return (w.episodes || []).reduce((a, e) => a + (e.price || 0), 0); }
+  function ownsAll(w) { return (w.episodes || []).every((e) => e.price === 0 || state.unlocks[`${w.id}:${e.n}`]); }
+  function viewDiscount() {
+    const list = D.WORKS.filter((w) => workFullPrice(w) > 0).sort((a, b) => b.views - a.views).slice(0, 24);
+    return `${pageHead('할인관', '이번 주 특가 — 작품 전체를 한 번에 반값으로.', '할인관')}
+      <div class="dc-hero panel">
+        <div>
+          <span class="dc-tag">주간 특가</span>
+          <h2>전체 회차 50% 할인</h2>
+          <p>코인으로 작품을 통째로 열면 남은 회차를 모두 들을 수 있어요. 기간 한정입니다.</p>
+        </div>
+        <div class="dc-coin"><span class="coin-dot"></span>${fmtNum(state.coins)}</div>
+      </div>
+      <div class="grid">
+        ${list.map((w) => {
+          const full = workFullPrice(w);
+          const sale = Math.max(5, Math.round(full * 0.5));
+          const owned = ownsAll(w);
+          return `<div class="dc-card panel">
+            <a class="dc-art" href="#/play/${w.id}"><img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="${esc(w.title)}"><span class="dc-off">50%</span></a>
+            <div class="dc-body">
+              <a class="dc-title" href="#/play/${w.id}">${esc(w.title)}</a>
+              <div class="dc-meta">${esc(D.genreById(w.genre).name)} · ${w.episodes.length}회차</div>
+              <div class="dc-price"><s>${full}코인</s> <b>${sale}코인</b></div>
+              ${owned ? '<span class="dc-owned">전체 보유</span>' : `<button class="btn-pink dc-buy" data-buy="${w.id}" data-price="${sale}">코인으로 전체 해금</button>`}
+            </div>
+          </div>`;
+        }).join('')}
+      </div>${footerHTML()}`;
+  }
+  function buyWork(workId, price) {
+    const w = D.byId(workId);
+    if (!w) return;
+    openModal(`<button class="modal-close" data-close>${icon('close', 18)}</button>
+      <h3>${esc(w.title)} 전체 해금</h3>
+      <p>${w.episodes.length}개 회차를 모두 열람할 수 있어요. 보유 코인 ${fmtNum(state.coins)}코인.</p>
+      <div class="unlock-row"><div>할인가<div class="u-bal">정가 ${workFullPrice(w)}코인</div></div><div class="u-price">${icon('coin', 13)} ${price}코인</div></div>
+      <div class="modal-actions"><button class="btn-pink" id="dcConfirm">${price}코인으로 해금</button><button class="btn-line" data-close>나중에</button></div>`);
+    const btn = $('#dcConfirm');
+    if (btn) btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        if (window.SH_API && SH_API.online()) {
+          const r = await SH_API.spend(price, 'work', workId);
+          applyCoins(r.coins);
+        } else {
+          if (state.coins < price) throw Object.assign(new Error('코인이 부족해요'), { status: 402 });
+          state.coins -= price;
+        }
+        w.episodes.forEach((e) => { state.unlocks[`${w.id}:${e.n}`] = true; });
+        save(); closeModal(); render();
+        toast(`${w.title} 전체를 해금했어요`);
+      } catch (e) {
+        btn.disabled = false;
+        toast(e.status === 402 ? '코인이 부족해요. 출석체크로 30코인을 받아보세요' : (e.message || '해금하지 못했어요'));
+      }
+    });
+  }
+  function viewGifts() {
+    const list = state.gifts || [];
+    return `${pageHead('선물함', '받은 선물과 코인을 확인하고 바로 받아가세요.', '선물함')}
+      ${list.length ? `<div class="gift-grid">${list.map((g) => `<div class="gift-card panel ${g.claimed ? 'claimed' : ''}">
+        <div class="gift-ico">${g.claimed ? '🎁' : '💝'}</div>
+        <div class="gift-body"><b>${esc(g.label)}</b><span>${fmtNum(g.amount)}코인</span>
+          <small>${(g.created_at || '').slice(0, 10)}</small></div>
+        ${g.claimed ? '<span class="gift-done">받음</span>' : `<button class="btn-pink gift-claim" data-gift="${g.id}">받기</button>`}
+      </div>`).join('')}</div>`
+        : `<div class="empty-state">${state.loggedIn ? '아직 받은 선물이 없어요.' : '로그인하면 가입 축하 선물이 도착해요.'}</div>`}
+      ${footerHTML()}`;
+  }
+  function viewEvents() {
+    const list = state.events || [];
+    return `${pageHead('이벤트', '코인을 모으는 가장 쉬운 방법.', '이벤트')}
+      <div class="ev-grid">
+        ${(list.length ? list : [{ id: 'ev-launch', title: '오픈 기념 코인 이벤트', summary: '지금 참여하면 200코인을 바로 드려요.', reward: 200, joined: false }]).map((e) => `
+          <div class="ev-card panel ${e.joined ? 'joined' : ''}">
+            <span class="ev-kicker">${e.kind === 'creator' ? '크리에이터' : e.kind === 'quiz' ? '퀴즈' : '출석·오픈'}</span>
+            <h3>${esc(e.title)}</h3>
+            <p>${esc(e.summary)}</p>
+            <div class="ev-foot">
+              <span class="ev-reward">${icon('coin', 13)} ${e.reward ? '+' + fmtNum(e.reward) + '코인' : '매일 참여'}</span>
+              ${e.joined ? '<span class="ev-done">참여 완료</span>' : `<button class="btn-pink ev-join" data-event="${e.id}">${e.reward ? '참여하고 받기' : '참여하기'}</button>`}
+            </div>
+          </div>`).join('')}
+      </div>${footerHTML()}`;
+  }
+  function viewCoupons() {
+    const used = state.usedCoupons || [];
+    return `${pageHead('쿠폰 등록', '쿠폰 코드를 입력하면 바로 코인으로 바뀝니다.', '쿠폰')}
+      <div class="coupon-wrap">
+        <div class="panel coupon-form">
+          <h3>${icon('coin', 17)} 쿠폰 코드 등록</h3>
+          <p>가입 환영 쿠폰 <b>WELCOME500</b> 을 등록해 보세요. 쿠폰은 계정당 한 번만 쓸 수 있어요.</p>
+          <div class="coupon-row">
+            <input id="couponCode" type="text" placeholder="쿠폰 코드 (예: WELCOME500)" maxlength="24" autocomplete="off">
+            <button class="btn-pink" id="couponSubmit">등록</button>
+          </div>
+          <div class="coupon-owned">보유 코인 <b>${fmtNum(state.coins)}</b>코인</div>
+        </div>
+        <div class="panel coupon-list">
+          <h3>사용한 쿠폰</h3>
+          ${used.length ? used.map((c) => `<div class="coupon-used"><b>${esc(c)}</b><span>사용 완료</span></div>`).join('') : '<div class="empty-state">아직 사용한 쿠폰이 없어요.</div>'}
+        </div>
+      </div>${footerHTML()}`;
+  }
+  function viewStudio() {
+    const mine = state.artistWorks || [];
+    const covers = ['after-spring-rain', 'dawn-radio', 'rainy-bookshop', 'star-gardener', 'moonlit-library', 'campfire-stories'];
+    return `${pageHead('크리에이터 스튜디오', '내 목소리로 만든 오디오툰을 올려 보세요. 회차를 등록하면 바로 재생할 수 있습니다.', '스튜디오')}
+      <div class="studio-wrap">
+        <div class="panel studio-form">
+          <h3>새 작품 등록</h3>
+          <div class="field"><label for="stTitle">작품 제목</label><input id="stTitle" maxlength="40" placeholder="예: 새벽 두 시의 편지"></div>
+          <div class="field"><label for="stDesc">소개</label><textarea id="stDesc" maxlength="300" placeholder="어떤 이야기인지 한두 줄로 적어 주세요."></textarea></div>
+          <div class="st-row">
+            <div class="field"><label for="stGenre">장르</label><select id="stGenre">${D.GENRES.filter((g) => g.id !== 'all').map((g) => `<option value="${g.id}">${g.name}</option>`).join('')}</select></div>
+            <div class="field"><label for="stCover">표지</label><select id="stCover">${covers.map((c) => `<option value="${c}">${c}</option>`).join('')}</select></div>
+          </div>
+          <h4>회차 (1화부터)</h4>
+          <div class="field"><label>1화 제목</label><input id="stEp1" maxlength="40" placeholder="1화 · 첫 번째 밤"></div>
+          <div class="field"><label>1화 대사·본문</label><textarea id="stBody1" maxlength="2000" placeholder="낭독할 문장을 적어 주세요. 화면 자막으로도 나옵니다."></textarea></div>
+          <div class="field"><label>2화 제목 (선택)</label><input id="stEp2" maxlength="40" placeholder="2화 · 두 번째 밤"></div>
+          <div class="field"><label>2화 본문 (선택)</label><textarea id="stBody2" maxlength="2000"></textarea></div>
+          <button class="btn-pink st-publish" id="stPublish">${icon('plus', 15)} 작품 올리기</button>
+          <p class="st-note">올린 작품은 신작·검색·장르·TOP100 목록에 바로 나타나고, 1화는 무료로 재생됩니다.</p>
+        </div>
+        <div class="panel studio-list">
+          <h3>내가 올린 작품 <span class="num">${mine.length}</span></h3>
+          ${mine.length ? mine.map((w) => `<a class="st-item" href="#/play/${w.id}">
+            <img src="assets/covers/${w.cover || 'after-spring-rain'}.svg${ASSET_V}" alt="">
+            <span><b>${esc(w.title)}</b><em>${w.episodes ? w.episodes.length : 0}회차 · ${esc(D.genreById(w.genre).name)}</em></span>
+            <span class="st-go">${icon('play', 13)}</span>
+          </a>`).join('') : '<div class="empty-state">아직 올린 작품이 없어요.</div>'}
+        </div>
+      </div>${footerHTML()}`;
+  }
+
   function viewLogin(params) {
     const switching = params.get('switch');
+    const mode = params.get('mode') === 'join' ? 'join' : 'login';
+    const online = !!(window.SH_API && SH_API.online());
+    const account = state.account;
     return `<div class="auth-wrap">
       <div class="auth-card">
-        <h1 class="auth-title">${switching ? '계정 전환' : '사운드하트 시작하기'}</h1>
-        <p class="auth-sub">로그인하면 코인, 좋아요, 해금한 회차가 저장됩니다. 이 사이트는 데모이며 실제 결제는 없습니다.</p>
-        <div class="field"><label for="loginName">닉네임</label><input id="loginName" type="text" placeholder="예: 밤하늘" maxlength="12" value="${esc(state.loggedIn ? state.name : '')}"></div>
-        <div class="field"><label for="loginEmail">이메일</label><input id="loginEmail" type="email" placeholder="you@example.com"></div>
-        <button class="auth-btn" id="loginSubmit">이메일로 시작하기</button>
+        <h1 class="auth-title">${state.loggedIn ? (switching ? '계정 전환' : '내 계정') : '사운드하트 시작하기'}</h1>
+        <p class="auth-sub">로그인하면 코인, 좋아요, 해금한 회차, 캐릭터 대화가 서버에 저장되어 다른 기기에서도 이어집니다.</p>
+        ${state.loggedIn && account ? `<div class="auth-me">
+          <b>${esc(account.name)}</b>
+          <span>${account.guest ? '체험 계정' : esc(account.email || '')} · 보유 ${fmtNum(state.coins)}코인</span>
+        </div>` : ''}
+        <div class="auth-tabs" id="authTabs">
+          <button class="auth-tab ${mode === 'login' ? 'on' : ''}" data-mode="login">로그인</button>
+          <button class="auth-tab ${mode === 'join' ? 'on' : ''}" data-mode="join">회원가입</button>
+        </div>
+        <div class="field" id="nameField" ${mode === 'login' ? 'style="display:none"' : ''}><label for="loginName">닉네임</label><input id="loginName" type="text" placeholder="예: 밤하늘" maxlength="12" value="${state.loggedIn ? esc(state.name) : ''}"></div>
+        <div class="field"><label for="loginEmail">이메일</label><input id="loginEmail" type="email" placeholder="you@example.com" autocomplete="email"></div>
+        <div class="field"><label for="loginPw">비밀번호</label><input id="loginPw" type="password" placeholder="6자 이상" autocomplete="current-password"></div>
+        <button class="auth-btn" id="loginSubmit">${mode === 'join' ? '가입하고 시작하기' : '로그인'}</button>
         <div class="auth-divider">또는 체험 계정으로 바로 시작</div>
         <div class="demo-list">
-          <button class="demo-btn" data-demo="byeol">
+          <button class="demo-btn" data-demo="fast">
             <span class="db-av"><img src="assets/avatars/byeolbam.svg${ASSET_V}" alt=""></span>
-            <span><span class="db-t">별빛여행자</span><span class="db-s">보유 코인 500 · 좋아요 0</span></span>
+            <span><span class="db-t">1초 체험 계정</span><span class="db-s">보유 코인 500 · 바로 대화 가능</span></span>
             <span class="db-go">체험하기</span>
           </button>
-          <button class="demo-btn" data-demo="bam">
+          <button class="demo-btn" data-demo="guest">
             <span class="db-av"><img src="assets/avatars/dalbit.svg${ASSET_V}" alt=""></span>
-            <span><span class="db-t">밤의산책자</span><span class="db-s">보유 코인 1,200 · 출석 3일</span></span>
-            <span class="db-go">체험하기</span>
+            <span><span class="db-t">게스트로 계속</span><span class="db-s">보유 코인 200 · 이메일 없이</span></span>
+            <span class="db-go">시작하기</span>
           </button>
         </div>
         ${state.loggedIn ? `<button class="btn-line" id="logoutBtn" style="width:100%;margin-top:16px">로그아웃</button>` : ''}
-        <p class="auth-note">데모 계정은 브라우저(localStorage)에만 저장되며 서버로 전송되지 않습니다. 모든 작품은 전연령입니다.</p>
+        <p class="auth-note">${online ? '계정과 기록은 사운드하트 서버(PostgreSQL)에 저장됩니다. 모든 작품은 전연령입니다.' : '지금은 서버에 연결되지 않아 이 브라우저에만 저장됩니다.'}</p>
       </div>
     </div>${footerHTML()}`;
   }
@@ -1132,21 +1476,54 @@
     location.hash = '#/home';
   }
   function initLogin() {
-    $$('[data-demo]').forEach((b) => b.addEventListener('click', () => {
-      if (b.dataset.demo === 'byeol') doLogin({ name: '별빛여행자', avatar: 'byeolbam', coins: 500 });
-      else doLogin({ name: '밤의산책자', avatar: 'dalbit', coins: 1200 });
-    }));
-    const sb = $('#loginSubmit');
-    if (sb) sb.addEventListener('click', () => {
-      const name = ($('#loginName').value || '').trim() || '밤하늘';
-      const email = ($('#loginEmail').value || '').trim();
-      if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('이메일 주소를 확인해 주세요'); $('#loginEmail').focus(); return; }
-      doLogin({ name: name.slice(0, 12), avatar: 'byeolbam', coins: state.loggedIn ? state.coins : 300 });
+    const tabs = $('#authTabs');
+    if (tabs) tabs.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-mode]'); if (!b) return;
+      location.hash = '#/login?mode=' + b.dataset.mode;
     });
+    const submit = $('#loginSubmit');
+    const mode = (location.hash.split('mode=')[1] || 'login') === 'join' ? 'join' : 'login';
+    if (submit) submit.addEventListener('click', async () => {
+      const name = (($('#loginName') || {}).value || '').trim();
+      const email = ($('#loginEmail').value || '').trim();
+      const pw = ($('#loginPw').value || '').trim();
+      if (!window.SH_API || !SH_API.online()) { toast('서버에 연결되지 않아 로그인할 수 없어요'); return; }
+      if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('이메일 주소를 확인해 주세요'); $('#loginEmail').focus(); return; }
+      if (pw.length < 6) { toast('비밀번호는 6자 이상으로 입력해 주세요'); $('#loginPw').focus(); return; }
+      submit.disabled = true;
+      submit.textContent = mode === 'join' ? '가입 중…' : '로그인 중…';
+      try {
+        if (mode === 'join') await SH_API.register(email, pw, name || '밤하늘');
+        else await SH_API.login(email, pw);
+        toast(`${state.name} 님, 환영합니다`);
+        location.hash = '#/home';
+      } catch (e) {
+        toast(e.message || '로그인하지 못했어요');
+        submit.disabled = false;
+        submit.textContent = mode === 'join' ? '가입하고 시작하기' : '로그인';
+      }
+    });
+    const pwInput = $('#loginPw');
+    if (pwInput) pwInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && submit) submit.click(); });
+    $$('[data-demo]').forEach((b) => b.addEventListener('click', async () => {
+      if (!window.SH_API || !SH_API.online()) { doLogin({ name: '별빛여행자', avatar: 'byeolbam', coins: 500 }); return; }
+      b.disabled = true;
+      try {
+        if (b.dataset.demo === 'guest') await SH_API.ensure();
+        else await SH_API.demo();
+        toast(`${state.name} 님, 환영합니다`);
+        location.hash = '#/home';
+      } catch (e) {
+        b.disabled = false;
+        toast(e.message || '체험 계정을 만들지 못했어요');
+      }
+    }));
     const lo = $('#logoutBtn');
-    if (lo) lo.addEventListener('click', () => {
-      if (!confirm('로그아웃할까요? 저장된 좋아요와 해금 내역은 이 브라우저에 남습니다.')) return;
+    if (lo) lo.addEventListener('click', async () => {
+      if (!confirm('로그아웃할까요? 기록은 서버에 그대로 남습니다.')) return;
+      if (window.SH_API) await SH_API.logout();
       state.loggedIn = false;
+      state.account = null;
       save(); refreshHeader(); renderNav();
       toast('로그아웃했어요');
       location.hash = '#/home';
@@ -1267,7 +1644,9 @@
       $('#smPlay').innerHTML = icon('pause', 24);
       $('#smWave').classList.add('play');
       await A.shortsEngine.start(w.scene);
-      A.speak(`${w.title}. ${c.name}의 쇼츠입니다.`, 1);
+      A.speak(`${w.title}. ${c.name}의 쇼츠입니다.`, 1, {
+        voice: voiceForWork(w), tone: 'warm', engine: A.shortsEngine,
+      });
       const loop = (ts) => {
         if (!st.playing) return;
         const dt = (ts - st.last) / 1000;
@@ -1329,6 +1708,11 @@
       case 'collection': html = window.SH_CHAT ? window.SH_CHAT.viewCollection() : viewNotFound(); navKey = 'chat'; break;
       case 'creators': html = viewCreators(); break;
       case 'creator': html = viewCreator(param); navKey = 'creators'; break;
+      case 'discount': html = viewDiscount(); navKey = 'discount'; break;
+      case 'gifts': html = viewGifts(); navKey = 'gifts'; break;
+      case 'events': html = viewEvents(); navKey = 'events'; break;
+      case 'coupons': html = viewCoupons(); navKey = 'coupons'; break;
+      case 'studio': html = viewStudio(); navKey = 'studio'; break;
       case 'attendance': html = viewAttendance(); break;
       case 'notices': html = viewNotices(); break;
       case 'notice': html = viewNotice(param); navKey = 'notices'; break;
@@ -1385,6 +1769,81 @@
       const btn = $('#attendBtn');
       if (btn && !btn.disabled) btn.addEventListener('click', checkIn);
     }
+    if (route === 'discount') {
+      $$('[data-buy]').forEach((b) => b.addEventListener('click', () => buyWork(b.dataset.buy, Number(b.dataset.price))));
+    }
+    if (route === 'gifts') {
+      $$('[data-gift]').forEach((b) => b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          const r = await SH_API.claimGift(b.dataset.gift);
+          applyCoins(r.coins);
+          state.gifts = (state.gifts || []).map((g) => g.id === b.dataset.gift ? Object.assign({}, g, { claimed: true }) : g);
+          save(); render();
+          toast(r.already ? '이미 받은 선물이에요' : `${fmtNum(r.amount)}코인을 받았어요`);
+        } catch (e) { b.disabled = false; toast(e.message || '선물을 받지 못했어요'); }
+      }));
+    }
+    if (route === 'events') {
+      $$('[data-event]').forEach((b) => b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          const r = await SH_API.joinEvent(b.dataset.event);
+          if (r.coins !== undefined) applyCoins(r.coins);
+          state.events = (state.events || []).map((e) => e.id === b.dataset.event ? Object.assign({}, e, { joined: true }) : e);
+          save(); render();
+          toast(r.reward ? `${fmtNum(r.reward)}코인을 받았어요` : '이벤트에 참여했어요');
+        } catch (e) { b.disabled = false; toast(e.message || '이벤트에 참여하지 못했어요'); }
+      }));
+    }
+    if (route === 'coupons') {
+      const submit = $('#couponSubmit');
+      if (submit) submit.addEventListener('click', async () => {
+        const input = $('#couponCode');
+        const code = (input.value || '').trim().toUpperCase();
+        if (!code) { toast('쿠폰 코드를 입력해 주세요'); input.focus(); return; }
+        submit.disabled = true;
+        try {
+          const r = await SH_API.redeemCoupon(code);
+          applyCoins(r.coins);
+          state.usedCoupons = [...(state.usedCoupons || []), code];
+          save(); render();
+          toast(`${r.label} · ${fmtNum(r.amount)}코인을 받았어요`);
+        } catch (e) { submit.disabled = false; toast(e.message || '쿠폰을 등록하지 못했어요'); }
+      });
+    }
+    if (route === 'studio') {
+      const btn = $('#stPublish');
+      if (btn) btn.addEventListener('click', async () => {
+        const title = ($('#stTitle').value || '').trim();
+        const episodes = [];
+        const t1 = ($('#stEp1').value || '').trim() || '1화 · 첫 번째 밤';
+        const b1 = ($('#stBody1').value || '').trim();
+        if (b1) episodes.push({ title: t1, body: b1, minutes: 8 });
+        const t2 = ($('#stEp2').value || '').trim();
+        const b2 = ($('#stBody2').value || '').trim();
+        if (t2 || b2) episodes.push({ title: t2 || '2화 · 두 번째 밤', body: b2 || t2, minutes: 8 });
+        if (title.length < 2) { toast('작품 제목을 입력해 주세요'); $('#stTitle').focus(); return; }
+        if (!episodes.length) { toast('1화 본문을 적어 주세요'); $('#stBody1').focus(); return; }
+        if (!window.SH_API || !SH_API.online()) { toast('서버에 연결되어야 작품을 올릴 수 있어요'); return; }
+        btn.disabled = true;
+        btn.textContent = '올리는 중…';
+        try {
+          const r = await SH_API.publishWork({
+            title, desc: ($('#stDesc').value || '').trim(), genre: $('#stGenre').value,
+            cover: $('#stCover').value, episodes,
+          });
+          state.artistWorks = [r.work, ...(state.artistWorks || [])];
+          mergeUserWorks([r.work]);
+          toast('작품을 올렸어요. 신작 목록에서 만나 보세요');
+          location.hash = '#/play/' + r.work.id;
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = '작품 올리기';
+          toast(e.message || '작품을 올리지 못했어요');
+        }
+      });
+    }
     if (route === 'play') {
       const w = D.byId(param);
       const epIdx = Math.max(0, Math.min(w.episodes.length - 1, Number(params.get('ep') || 0) || 0));
@@ -1402,11 +1861,11 @@
     if (route === 'my') {
       $('#myTheme').addEventListener('click', toggleTheme);
       $('#resetData').addEventListener('click', () => {
-        if (!confirm('체험 데이터(좋아요·해금·리뷰·출석)를 모두 지울까요?')) return;
+        if (!confirm('이 브라우저에 저장된 화면 설정과 임시 기록을 지울까요? 서버에 저장된 계정 기록은 그대로 남습니다.')) return;
         localStorage.removeItem(SKEY);
         state = loadState();
         save(); refreshHeader(); renderNav(); render();
-        toast('데모 데이터를 초기화했어요');
+        toast('화면 데이터를 초기화했어요');
       });
     }
     bindFollows();
@@ -1437,7 +1896,7 @@
       if (on) state.follows = state.follows.filter((x) => x !== id);
       else state.follows.push(id);
       save();
-      const c = D.creatorById(id);
+      const c = D.creatorById(id) || { name: '크리에이터', followers: 0 };
       toast(on ? `${c.name} 팔로우를 취소했어요` : `${c.name} 님을 팔로우했어요`);
       // refresh buttons + counts in place
       $$(`[data-follow="${id}"]`).forEach((el) => {
@@ -1493,7 +1952,7 @@
         (res.length || cr.length ? '' : '<div class="sd-empty">일치하는 작품이 없습니다</div>') +
         res.map((w) => `<a class="sd-item" href="#/play/${w.id}">
           <img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="">
-          <span><span class="t">${esc(w.title)}</span><br><span class="m">${esc(D.creatorById(w.creator).name)} · ${D.genreById(w.genre).name}</span></span>
+          <span><span class="t">${esc(w.title)}</span><br><span class="m">${esc((D.creatorById(w.creator) || { name: w.authorName || '크리에이터' }).name)} · ${D.genreById(w.genre).name}</span></span>
         </a>`).join('') +
         cr.map((c) => `<a class="sd-item" href="#/creator/${c.id}">
           <img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="" style="width:32px;height:32px;border-radius:50%">
@@ -1524,9 +1983,28 @@
     esc, icon, fmtNum, fmtTime, footer: footerHTML, ASSET_V,
     workById: (id) => D.byId(id),
     go: (hash) => { location.hash = hash; },
+    applyMe, applyCoins, commentsOf, setServerComments, setCharComments, mergeUserWorks, doLogin, meLoaded,
+    renderSoon: () => setTimeout(render, 0),
   };
   renderNav();
   refreshHeader();
   initGlobal();
   render();
+
+  // ---------------- 서버 연결(아이디·기록 불러오기) ----------------
+  if (window.SH_API) {
+    SH_API.onMe = (me) => {
+      applyMe(me);
+      const { route } = parseHash();
+      if (route !== 'chatroom' && route !== 'play') render();
+    };
+    SH_API.boot().then((me) => {
+      if (window.SH_AUDIO) { try { A.setNeural(SH_API.online()); } catch (e) {} }
+      if (me && me.loggedIn) {
+        const { route } = parseHash();
+        if (route !== 'chatroom' && route !== 'play') render();
+      }
+      loadStudioWorks();
+    }).catch(() => {});
+  }
 })();

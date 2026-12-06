@@ -1,17 +1,51 @@
 # 사운드하트 (SoundHeart)
 
-라이브: https://wjsdnjseo37-coder.github.io/soundheart/
+라이브(실서비스): **https://soundheart.onrender.com** — 모바일 퍼스트(390px 기준) ASMR · 오디오툰 · AI 캐릭터 채팅
 
-전연령 건전 ASMR · 오디오툰 · 보이스 드라마 웹앱 데모.
-- 순수 정적 사이트 (HTML/CSS/JS, 빌드 없음)
-- 모든 표지·배너·아바타는 `assets/` 안의 자체 제작 SVG
-- 재생: Web Audio API 앰비언트(빗소리·모닥불·파도 등) + Web Speech API 한국어 낭독
-- 저장: localStorage (좋아요·팔로우·코인·해금·리뷰·출석)
+- 프론트: HTML/CSS/JS (빌드 없음) — `index.html`, `assets/`
+- 백엔드: FastAPI — `server/` (회원·출석·쿠폰·리뷰·댓글·캐릭터·대화·코인 API)
+- DB: PostgreSQL(`DATABASE_URL`) 또는 SQLite(로컬). 테이블은 모두 `sh_` 접두사
+- AI 대사: Google Gemini(`GEMINI_API_KEY`, 싱가포르 지역 차단 때문에 오리건 릴레이 경유)
+- 음성: Microsoft Edge 신경망 TTS(`edge-tts`, 무료) — `/api/tts` 가 MP3 를 돌려주고, 오디오툰 낭독·쇼츠·캐릭터 보이스톡이 이 소리를 씁니다. 실패할 때만 브라우저 기본 음성으로 내려갑니다.
 
-로컬 실행: `python3 -m http.server 8000` 후 http://localhost:8000
+## 로컬 실행
 
-## AI 캐릭터 채팅 (v11~)
-- `#/chat` 로비(캐릭터 캐러셀·장르 탭·신규 캐릭터·실시간 LIVE), `#/char/<id>` 상세(성격 스탯·시나리오 미리보기·시크릿 컬렉션·댓글), `#/chatroom/<id>` 대화방, `#/collection` 컬렉션
-- 캐릭터 15명(오디오툰 원작 5 + 오리지널 10) · 장면 카드 45장 · 직접 만든 캐릭터는 localStorage에 저장
-- 대사·지문 상황극, 추천답변 칩, 보이스톡(Web Speech TTS), 자동대화, 호감도/코인 해금
-- 아트: `assets/chars/*.jpg`(포트레이트, images 생성) · `assets/chars/scenes/*.svg`(장면 카드, gen_chat_art.py) · `tools/gen_chat_art.py`
+    python3 -m pip install -r requirements.txt
+    GEMINI_API_KEY=... python3 -m uvicorn server.app:app --host 127.0.0.1 --port 8000
+    # http://127.0.0.1:8000  (모바일 보기: 브라우저 개발자도구 390px)
+
+## 시험
+
+    python3 -m pytest tests -q                 # API 18건(SQLite 임시 DB)
+    python3 tools/check_mobile.py             # 390px 실제 브라우저: 로그인→출석→쿠폰→재생→AI대화→캐릭터→새로고침 유지
+    python3 tools/check_mobile.py --base https://soundheart.onrender.com   # 라이브 검사
+
+## 화면
+
+- 오디오툰: 홈·신작·시리즈·TOP100·장르·쇼츠·할인관·선물함·이벤트·쿠폰·출석체크·공지·고객센터·통합검색·플레이어
+- AI 채팅(사운드챗): 로비(캐러셀·장르·신규 캐릭터·실시간 대화 LIVE)·캐릭터 상세(성격 스탯·시크릿 컬렉션·댓글)·대화방(지문/대사/추천답변/보이스톡/자동대화)·나만의 캐릭터 만들기
+- 크리에이터 스튜디오: 유저가 직접 작품·회차를 올리면 신작·검색·장르·TOP100 에 바로 노출
+
+## API 요약
+
+| 방식 | 경로 | 설명 |
+| --- | --- | --- |
+| GET | `/api/health` | 상태(DB·AI·TTS 캐시) |
+| GET | `/api/me` | 로그인 사용자 상태(코인·좋아요·해금·출석·대화 세션) |
+| POST | `/api/auth/register` · `/login` · `/demo` · `/guest` · `/logout` | 이메일 가입·로그인, 1클릭 체험 |
+| PUT | `/api/state` | 화면 상태 저장(좋아요·해금·호감도·설정) |
+| POST | `/api/attendance` | 출석(하루 1회, 30코인, 7일 연속 +100) |
+| POST | `/api/coupons/redeem` | 쿠폰 코드 등록(`WELCOME500` 등) |
+| POST | `/api/gifts/{id}/claim` · `/api/events/{id}/join` | 선물·이벤트 코인 |
+| POST | `/api/spend` | 코인 쓰기(회차·장면·작품 해금) |
+| GET/POST | `/api/works/{id}/reviews` | 리뷰 |
+| GET/POST | `/api/chars/{id}/comments` · `/api/comments/{id}/like` | 댓글·좋아요 |
+| GET | `/api/chat/live` | 캐릭터 실시간 대화 피드(DB) |
+| POST | `/api/chat/send` | 대화 전송 → Gemini 대사·추천답변 |
+| GET/POST | `/api/chat/sessions` | 대화 세션 |
+| POST | `/api/works` | 크리에이터 스튜디오 작품 등록 |
+| GET | `/api/tts` | 낭독 MP3(`text`, `voice`, `tone`) |
+
+## 정적 데모(GitHub Pages)
+
+같은 저장소의 `index.html` 은 서버가 없는 곳(예: GitHub Pages)에서도 열립니다. 이때는 API 대신 브라우저 저장 + 내장 대사 엔진으로 동작합니다(기능 일부 제한).

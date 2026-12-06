@@ -66,6 +66,7 @@
     tags: x.tags && x.tags.length ? x.tags : ['나만의', '커스텀'], rel: x.rel || '나만의 캐릭터',
     tone: '내가 정한 대로', stats: [40, 50, 50, 50, 50], chips: x.chips || [],
     theme: x.theme || 'rain', prompt: x.prompt || '', greeting: x.greeting || '',
+    voiceId: x.voiceId || '',
     sc: [
       { title: '첫 만남', desc: x.rel || '처음 마주한 순간.', intro: ['*' + (x.themeName || '조용한 공간') + '에 잠시 고요가 흐른다*', x.greeting || '안녕하세요. 오늘은 어떤 하루였어요?'], beats: [['*천천히 고개를 든다*', '이야기를 들려주세요. 여기서는 서두르지 않아도 괜찮아요.'], ['*작게 웃는다*', '오늘 이렇게 만나서 다행이에요. 내일도 같은 자리에서 기다릴게요.']] },
     ],
@@ -158,6 +159,10 @@
       ts: Date.now(), title: sc.title, scenario: c.sc[scenarioIdx || 0] ? (scenarioIdx || 0) : 0, beat: 0, done: false, msgs: [],
     };
     sess.msgs.push({ r: 'c', n: sc.intro[0], t: sc.intro[1], ts: Date.now(), intro: true });
+    if (window.SH_API && SH_API.online()) {
+      SH_API.newSession({ id: sess.id, char_id: c.id, char_name: c.name, title: sc.title,
+        scenario: sess.scenario, intro: { n: sc.intro[0], t: sc.intro[1] } }).catch(() => {});
+    }
     return sess;
   }
   function sessionsOf(id) { const s = cs(); return s.sessions[id] || (s.sessions[id] = []); }
@@ -290,6 +295,14 @@
 
       <section class="section ch-sec">
         <div class="section-head">
+          <h2 class="section-title"><span class="dot"></span>지금 캐릭터들이 나누는 이야기 <span class="live-badge"><span class="pulse"></span>LIVE</span></h2>
+          <span class="ch-sec-note">방금 오간 대사</span>
+        </div>
+        <div class="ch-live-list" id="chLiveFeed"><div class="clf-skel">대화를 불러오는 중…</div></div>
+      </section>
+
+      <section class="section ch-sec">
+        <div class="section-head">
           <h2 class="section-title"><span class="dot"></span>캐릭터의 실시간 대화 <span class="live-badge"><span class="pulse"></span>LIVE</span></h2>
           <div class="ch-pager" id="chPager">
             ${[1, 2, 3].map((p) => `<button data-page="${p}" class="${p === 1 ? 'on' : ''}">${p}</button>`).join('')}
@@ -347,6 +360,39 @@
     });
     const cr = document.getElementById('chCreate');
     if (cr) cr.addEventListener('click', openCreate);
+    loadLiveFeed();
+  }
+  let liveTimer = null;
+  function loadLiveFeed() {
+    const feed = document.getElementById('chLiveFeed');
+    if (!feed) return;
+    clearTimeout(liveTimer);
+    const run = async () => {
+      if (!window.SH_API || !SH_API.online()) { feed.innerHTML = '<div class="empty-state">서버에 연결되면 캐릭터들의 대화가 보여요.</div>'; return; }
+      try {
+        const r = await SH_API.chatLive(8);
+        const rows = (r && r.live) || [];
+        if (!rows.length) { feed.innerHTML = '<div class="empty-state">아직 오간 대화가 없어요. 첫 대화를 시작해 보세요.</div>'; return; }
+        feed.innerHTML = rows.map((x) => {
+          const c = charById(x.charId);
+          const av = c ? portraitOf(c) : 'assets/chat/portrait-rain.jpg';
+          const name = c ? c.name : (x.name || '캐릭터');
+          const role = c ? c.role : '나만의 캐릭터';
+          return `<a class="ch-live-row" href="#/chatroom/${esc(x.charId)}">
+            <img src="${av}${APP().ASSET_V}" alt="" loading="lazy">
+            <span class="clr-body">
+              <span class="clr-name">${esc(name)} <em>${esc(role)}</em></span>
+              <span class="clr-line">${x.narr ? `<i>${esc(String(x.narr).replace(/\*/g, ''))}</i> ` : ''}${esc(x.text)}</span>
+            </span>
+            <span class="clr-go">대화 참여</span>
+          </a>`;
+        }).join('');
+      } catch (e) {
+        feed.innerHTML = '<div class="empty-state">대화를 불러오지 못했어요.</div>';
+      }
+      liveTimer = setTimeout(() => { if (document.getElementById('chLiveFeed')) run(); }, 20000);
+    };
+    run();
   }
   function renderSoon() { setTimeout(() => APP().render(), 0); }
 
@@ -486,14 +532,16 @@
     </div>`;
   }
   function commentsHTML(c) {
-    const list = (c.comments || []).concat(cs().comments[c.id] || []);
+    const server = (APP().commentsOf() || {})[c.id] || [];
+    const local = cs().comments[c.id] || [];
+    const list = (server.length ? server : local).concat(c.comments || []);
     return list.map((x, i) => {
-      const key = c.id + ':' + i;
-      const liked = !!cs().commentLikes[key];
+      const liked = x.id ? !!x.liked : !!cs().commentLikes[c.id + ':' + i];
+      const base = x.id ? (x.l || 0) : (x.l || 0) + (liked ? 1 : 0);
       return `<div class="cm-row">
         <span class="cm-av">${esc((x.n || '?').slice(0, 1))}</span>
-        <span class="cm-body"><b>${esc(x.n)}</b><span>${esc(x.t)}</span></span>
-        <button class="cm-like ${liked ? 'on' : ''}" data-like="${i}">${ic('heart', 13)} ${(x.l || 0) + (liked ? 1 : 0)}</button>
+        <span class="cm-body"><b>${esc(x.n)}${x.mine ? ' <em class="cm-mine">나</em>' : ''}</b><span>${esc(x.t)}</span></span>
+        <button class="cm-like ${liked ? 'on' : ''}" data-like="${i}" ${x.id ? `data-cid="${x.id}"` : ''}>${ic('heart', 13)} ${base}</button>
       </div>`;
     }).join('') || '<div class="empty-state">첫 댓글을 남겨 보세요.</div>';
   }
@@ -538,19 +586,29 @@
     });
     // comments
     const send = document.getElementById('cmSend');
-    if (send) send.addEventListener('click', () => {
+    if (send) send.addEventListener('click', async () => {
       const nameEl = document.getElementById('cmName');
       const textEl = document.getElementById('cmText');
       const t = textEl.value.trim();
       if (!t) { toast('댓글 내용을 입력해 주세요'); textEl.focus(); return; }
       const name = (nameEl.value || '').trim() || (APP().state.loggedIn ? APP().state.name : '익명');
-      const arr = cs().comments[c.id] || (cs().comments[c.id] = []);
-      arr.unshift({ n: name.slice(0, 12), t: t.slice(0, 120), l: 0 });
-      save();
-      textEl.value = '';
-      document.getElementById('cmList').innerHTML = commentsHTML(c);
-      bindCommentLikes(c);
-      toast('댓글을 등록했어요');
+      send.disabled = true;
+      try {
+        if (window.SH_API && SH_API.online()) {
+          const r = await SH_API.addComment(c.id, t, name.slice(0, 12));
+          APP().setCharComments(c.id, r.comments || []);
+        } else {
+          const arr = cs().comments[c.id] || (cs().comments[c.id] = []);
+          arr.unshift({ n: name.slice(0, 12), t: t.slice(0, 120), l: 0 });
+          save();
+        }
+        textEl.value = '';
+        document.getElementById('cmList').innerHTML = commentsHTML(c);
+        bindCommentLikes(c);
+        toast('댓글을 등록했어요');
+      } catch (e) {
+        toast(e.message || '댓글을 등록하지 못했어요');
+      } finally { send.disabled = false; }
     });
     bindCommentLikes(c);
   }
@@ -558,8 +616,20 @@
     const list = document.getElementById('cmList');
     if (!list || list.dataset.bound) return;
     list.dataset.bound = '1';
-    list.addEventListener('click', (e) => {
+    list.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-like]'); if (!b) return;
+      const cid = b.dataset.cid;
+      if (cid && window.SH_API && SH_API.online()) {
+        b.disabled = true;
+        try {
+          const r = await SH_API.likeComment(cid);
+          const map = APP().commentsOf() || {};
+          const item = (map[c.id] || []).find((x) => x.id === cid);
+          if (item) { item.liked = !!r.liked; item.l = r.likes; }
+        } catch (err) { toast(err.message || '좋아요를 저장하지 못했어요'); }
+        list.innerHTML = commentsHTML(c);
+        return;
+      }
       const key = c.id + ':' + b.dataset.like;
       const s = cs();
       s.commentLikes[key] = !s.commentLikes[key];
@@ -589,15 +659,26 @@
         <button class="btn-line" data-close>나중에</button>
       </div>`);
     const btn = document.getElementById('colCoin');
-    if (btn) btn.addEventListener('click', () => {
-      if (!APP().state.loggedIn) { APP().closeModal(); toast('코인으로 해금하려면 로그인이 필요해요'); location.hash = '#/login'; return; }
-      if (APP().state.coins < card.price) { toast('코인이 부족해요. 출석체크로 30코인을 받아보세요'); return; }
-      APP().state.coins -= card.price;
-      const s2 = cs();
-      s2.unlocked[c.id] = Object.assign({}, s2.unlocked[c.id], { [i]: true });
-      save(); APP().refreshHeader(); APP().closeModal();
-      toast(`‘${card.t}’ 장면을 해금했어요`);
-      done && done();
+    if (btn) btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        if (window.SH_API && SH_API.online()) {
+          const r = await SH_API.spend(card.price, 'collection', c.id + ':' + i);
+          APP().applyCoins(r.coins);
+        } else {
+          if (!APP().state.loggedIn) { APP().closeModal(); toast('코인으로 해금하려면 로그인이 필요해요'); location.hash = '#/login'; return; }
+          if (APP().state.coins < card.price) { toast('코인이 부족해요. 출석체크로 30코인을 받아보세요'); btn.disabled = false; return; }
+          APP().state.coins -= card.price;
+        }
+        const s2 = cs();
+        s2.unlocked[c.id] = Object.assign({}, s2.unlocked[c.id], { [i]: true });
+        save(); APP().closeModal();
+        toast(`‘${card.t}’ 장면을 해금했어요`);
+        done && done();
+      } catch (e) {
+        btn.disabled = false;
+        toast(e.status === 402 ? '코인이 부족해요. 출석체크로 30코인을 받아보세요' : (e.message || '해금하지 못했어요'));
+      }
     });
   }
 
@@ -849,7 +930,7 @@
     if (!cs().settings.chips) { box.innerHTML = ''; return; }
     const lastC = [...room.sess.msgs].reverse().find((m) => m.r === 'c');
     const intent = room.lastIntent || (lastC ? intentOf(lastC.t) : 'greet');
-    const chips = chipsFor(room.c, intent);
+    const chips = (room.chips && room.chips.length) ? room.chips : chipsFor(room.c, intent);
     box.innerHTML = chips.map((t) => `<button class="chip-btn" data-chip="${esc(t)}">${esc(t)}</button>`).join('');
     box.querySelectorAll('[data-chip]').forEach((b) => b.addEventListener('click', () => {
       sendText(b.dataset.chip);
@@ -887,10 +968,11 @@
     addAffinity(c, 4 + (text.length > 24 ? 2 : 0));
     updateAffUI();
     // 다음 답장
-    const beats = c.sc[sess.scenario || 0] ? c.sc[sess.scenario || 0].beats : [];
+    const beats = (c.sc[sess.scenario || 0] || c.sc[0] || {}).beats || [];
     const intent = intentOf(text);
     let reply;
     const emotional = ['sad', 'love', 'happy', 'thanks'].indexOf(intent) >= 0;
+    room.chips = null;
     if (!sess.done && sess.beat < beats.length && !emotional) {
       const b = beats[sess.beat];
       reply = { n: b[0], t: b[1] };
@@ -900,12 +982,33 @@
         addAffinity(c, 10);
         toast('시나리오를 마쳤어요 · 호감도 +10');
       }
-    } else {
-      reply = pickFrom(c, intent);
-      room.lastIntent = intent;
+      save();
+      typingThen(reply);
+      return;
     }
+    room.lastIntent = intent;
+    const sc = c.sc[sess.scenario || 0] || c.sc[0] || {};
+    const history = sess.msgs.slice(-12).map((x) => ({ r: x.r, n: x.n || '', t: x.t }));
+    const localReply = () => pickFrom(c, intent);
     save();
-    typingThen(reply);
+    if (!window.SH_API || !SH_API.online()) { typingThen(localReply()); return; }
+    const wait = SH_API.chatSend({
+      text,
+      char: {
+        id: c.id, name: c.name, role: c.role, genre: c.genre, rel: c.rel, tone: c.tone,
+        quote: c.quote, prompt: c.prompt || '', custom: !!c.custom,
+      },
+      scenario: { title: sc.title || '자유 대화', desc: sc.desc || '' },
+      tone: cs().settings.tone,
+      session: { id: sess.id, title: sess.title, scenario: sess.scenario || 0, beat: sess.beat || 0, done: !!sess.done, msgs: history },
+    }).then((r) => {
+      if (r && r.reply && r.reply.t) {
+        if (r.chips && r.chips.length) room.chips = r.chips.slice(0, 3);
+        return { n: r.reply.n || '', t: r.reply.t };
+      }
+      return localReply();
+    }).catch(() => localReply());
+    typingThen(wait);
   }
   function typingThen(reply) {
     if (!room) return;
@@ -915,20 +1018,26 @@
     typing.innerHTML = `<img class="msg-av" src="${portraitOf(room.c)}${APP().ASSET_V}" alt=""><div class="msg-body"><div class="bubble"><span></span><span></span><span></span></div></div>`;
     scroll.appendChild(typing);
     scrollToBottom();
-    const delay = 500 + Math.min(900, reply.t.length * 14);
-    const t = setTimeout(() => {
+    const finish = (r) => {
+      if (!r) { typing.remove(); renderChips(); return; }
       typing.remove();
       if (!room || room.leave) return;
-      const m = { r: 'c', n: reply.n, t: reply.t, ts: Date.now() };
+      const m = { r: 'c', n: r.n || '', t: r.t, ts: Date.now() };
       room.sess.msgs.push(m);
       save();
       appendMsg(m);
       scrollToBottom();
-      if (cs().settings.voice) speakText(reply.t);
+      if (cs().settings.voice) speakText(r.t);
       renderChips();
       updateAffUI();
       scheduleAuto();
-    }, delay);
+    };
+    if (reply && typeof reply.then === 'function') {
+      reply.then(finish).catch(() => { typing.remove(); });
+      return;
+    }
+    const delay = Math.min(900, reply.t.length * 14);
+    const t = setTimeout(() => finish(reply), delay);
     room.timers.push(t);
   }
   function scheduleAuto() {
@@ -966,7 +1075,20 @@
     if (!clean) return;
     const tone = cs().settings.tone;
     const rate = { warm: 0.95, calm: 0.88, play: 1.06, sleepy: 0.82 }[tone] || 0.95;
-    try { AUD().speak(clean, rate); } catch (e) {}
+    try { AUD().speak(clean, rate, { voice: voiceOf(room ? room.c : null), tone }); } catch (e) {}
+  }
+  // 캐릭터별 목소리(서버 신경망 음성). 나만의 캐릭터는 만들 때 고른 목소리를 쓴다.
+  const CHAR_VOICES = {
+    seoha: 'ko-KR-SunHiNeural', haru: 'ko-KR-InJoonNeural', doyun: 'ko-KR-InJoonNeural',
+    arin: 'ko-KR-SunHiNeural', taeyo: 'ko-KR-HyunsuMultilingualNeural', eunchae: 'ko-KR-SunHiNeural',
+    iseul: 'ko-KR-SunHiNeural', mido: 'ko-KR-SunHiNeural', reo: 'ko-KR-HyunsuMultilingualNeural',
+    moa: 'ko-KR-SunHiNeural', seojin: 'ko-KR-InJoonNeural', haram: 'ko-KR-InJoonNeural',
+    sion: 'ko-KR-HyunsuMultilingualNeural', jun: 'ko-KR-InJoonNeural',
+  };
+  function voiceOf(c) {
+    if (!c) return 'ko-KR-SunHiNeural';
+    if (c.voiceId) return c.voiceId;
+    return CHAR_VOICES[c.id] || 'ko-KR-SunHiNeural';
   }
   function speakLast() {
     if (!room) return;
@@ -975,6 +1097,7 @@
   }
   function destroyRoom() {
     if (lobbyTimer) { clearInterval(lobbyTimer); lobbyTimer = null; }
+    if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
     if (room) {
       room.leave = true;
       room.timers.forEach((t) => clearTimeout(t));
@@ -1046,6 +1169,16 @@
             <select id="ccTheme">${themes.map((t) => `<option value="${t.id}">${t.icon} ${t.name}</option>`).join('')}</select>
           </div>
         </div>
+        <div class="field"><label>목소리</label>
+          <div class="cc-voice">
+            <select id="ccVoice">
+              <option value="ko-KR-SunHiNeural">다정한 여성 (SunHi)</option>
+              <option value="ko-KR-InJoonNeural">차분한 남성 (InJoon)</option>
+              <option value="ko-KR-HyunsuMultilingualNeural">낮고 깊은 남성 (Hyunsu)</option>
+            </select>
+            <button type="button" class="btn-line" id="ccVoiceTry">${ic('speaker', 13)} 미리듣기</button>
+          </div>
+        </div>
         <div class="cc-themes" id="ccThemes">
           ${themes.map((t, i) => `<button type="button" class="cc-theme ${i === 0 ? 'on' : ''}" data-theme="${t.id}"><img src="assets/chat/${t.art}.svg${APP().ASSET_V}" alt=""><span>${t.icon} ${t.name}</span></button>`).join('')}
         </div>
@@ -1055,6 +1188,12 @@
         <button class="btn-line" data-close>취소</button>
       </div>`);
     const sel = document.getElementById('ccTheme');
+    const voiceSel = document.getElementById('ccVoice');
+    const tryBtn = document.getElementById('ccVoiceTry');
+    if (tryBtn) tryBtn.addEventListener('click', () => {
+      const greet = (document.getElementById('ccGreet').value || '').trim() || '또 왔네요. 오늘은 바람이 좋아요.';
+      try { AUD().speak(greet, .95, { voice: voiceSel.value, tone: 'warm' }); } catch (e) {}
+    });
     document.getElementById('ccThemes').addEventListener('click', (e) => {
       const b = e.target.closest('[data-theme]'); if (!b) return;
       document.querySelectorAll('.cc-theme').forEach((x) => x.classList.toggle('on', x === b));
@@ -1075,6 +1214,7 @@
         role: rel.slice(0, 30) || '나만의 캐릭터', greeting: greet.slice(0, 80) || '안녕하세요. 오늘은 어떤 하루였어요?',
         prompt: (document.getElementById('ccPrompt').value || '').trim().slice(0, 200),
         genre: document.getElementById('ccGenre').value, theme, themeName,
+        voiceId: voiceSel.value,
         tags: ['나만의', themeName], createdAt: Date.now(),
       };
       const s = cs();

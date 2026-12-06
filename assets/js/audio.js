@@ -238,6 +238,17 @@ window.SH_AUDIO = (() => {
       this.master.gain.cancelScheduledValues(t);
       this.master.gain.linearRampToValueAtTime(m ? 0 : this.volume, t + .2);
     }
+    /** 낭독이 나오는 동안 배경음을 낮춥니다 — 목소리가 또렷하게 들리도록. */
+    duck(on) {
+      if (!this.ctx || this.muted) return;
+      const t = this.ctx.currentTime;
+      const target = on ? this.volume * 0.22 : this.volume;
+      try {
+        this.master.gain.cancelScheduledValues(t);
+        this.master.gain.setValueAtTime(Math.max(.0001, this.master.gain.value), t);
+        this.master.gain.linearRampToValueAtTime(Math.max(.0001, target), t + (on ? .35 : .8));
+      } catch (e) {}
+    }
     level() {
       if (!this.analyser) return null;
       const arr = new Uint8Array(this.analyser.frequencyBinCount);
@@ -246,7 +257,74 @@ window.SH_AUDIO = (() => {
     }
   }
 
-  // ---- 한국어 낭독 ----
+  // ---- 신경망 음성(서버 /api/tts) ----
+  // 기기 음성(speechSynthesis) 대신 서버에서 만든 자연스러운 한국어 MP3 를 재생합니다.
+  // 서버가 없거나 네트워크가 막히면 아래 legacySpeak 로 조용히 내려갑니다.
+  const NEURAL = {
+    on: false, el: null, pre: new Map(),
+    enable(v) { this.on = !!v; },
+    available() { return this.on; },
+    url(text, o) {
+      o = o || {};
+      const p = new URLSearchParams();
+      p.set('text', String(text || '').replace(/\*/g, ' ').trim());
+      if (o.voice) p.set('voice', o.voice);
+      if (o.tone) p.set('tone', o.tone);
+      if (o.rateStr) p.set('rate', o.rateStr);
+      if (o.pitch) p.set('pitch', o.pitch);
+      return '/api/tts?' + p.toString();
+    },
+    stop() {
+      if (!this.el) return;
+      try { this.el.pause(); this.el.removeAttribute('src'); this.el.load(); } catch (e) {}
+      this.el = null;
+    },
+    async play(text, o) {
+      o = o || {};
+      const sentence = String(text || '').replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!sentence || !this.on) return false;
+      const url = this.url(sentence, o);
+      this.stop();
+      const el = new Audio();
+      el.preload = 'auto';
+      el.volume = o.volume == null ? 1 : o.volume;
+      el.src = url;
+      this.el = el;
+      const eng = o.engine;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (eng && eng.duck) eng.duck(false);
+      };
+      if (eng && eng.duck) eng.duck(true);
+      el.addEventListener('ended', finish, { once: true });
+      el.addEventListener('error', finish, { once: true });
+      try {
+        await el.play();
+        return true;
+      } catch (e) {
+        finish();
+        if (this.el === el) this.el = null;
+        return false;
+      }
+    },
+    /** 다음 문장을 미리 받아 두어 문장 사이 침박을 줄입니다. */
+    prefetch(text, o) {
+      if (!this.on) return;
+      const sentence = String(text || '').replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!sentence) return;
+      const url = this.url(sentence, o || {});
+      if (this.pre.has(url) || this.pre.size > 24) return;
+      const a = new Audio();
+      a.preload = 'auto';
+      a.src = url;
+      try { a.load(); } catch (e) {}
+      this.pre.set(url, a);
+    },
+  };
+
+  // ---- 한국어 낭독(기기 음성) ----
   let koVoice = null;
   function pickVoice() {
     if (!('speechSynthesis' in window)) return;
@@ -259,7 +337,7 @@ window.SH_AUDIO = (() => {
     speechSynthesis.addEventListener('voiceschanged', pickVoice);
   }
   let speakTimer = null;
-  function speak(text, rate = 1) {
+  function legacySpeak(text, rate = 1) {
     if (!('speechSynthesis' in window) || !text) return false;
     try {
       speechSynthesis.cancel();
@@ -274,11 +352,25 @@ window.SH_AUDIO = (() => {
       return true;
     } catch (e) { return false; }
   }
+  /**
+   * 낭독. opts: { voice, tone, engine, volume }
+   *  - 서버 음성이 있으면 MP3 재생, 실패하면 기기 음성으로 내려갑니다.
+   */
+  function speak(text, rate = 1, opts) {
+    const o = Object.assign({}, opts || {});
+    if (!o.tone) o.tone = 'warm';
+    if (NEURAL.on) {
+      NEURAL.play(text, o).then((ok) => { if (!ok) legacySpeak(text, rate); });
+      return true;
+    }
+    return legacySpeak(text, rate);
+  }
   function cancelSpeech() {
+    NEURAL.stop();
     clearTimeout(speakTimer);
     if ('speechSynthesis' in window) { try { speechSynthesis.cancel(); } catch (e) {} }
   }
-  function speechAvailable() { return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window; }
+  function speechAvailable() { return NEURAL.on || ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window); }
 
   // ---- 시각화: 잔잔한 파형 ----
   function drawWave(canvas, analyser, colorA = '#ff2d78', colorB = '#8b5cf6') {
@@ -360,6 +452,7 @@ window.SH_AUDIO = (() => {
     engine: new SoundEngine(),
     shortsEngine: new SoundEngine(),
     speak, cancelSpeech, speechAvailable, drawWave, drawBars: drawWave, debug,
+    neural: NEURAL, setNeural: (v) => NEURAL.enable(v), ttsUrl: (t, o) => NEURAL.url(t, o),
     get hasKorean() { return !!koVoice; },
   };
 })();

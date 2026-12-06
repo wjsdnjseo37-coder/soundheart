@@ -1,0 +1,800 @@
+"""사운드하트 모바일 실서비스 — FastAPI 백엔드.
+
+- 정적 화면(index.html · assets/)을 같은 서버에서 내보내고, 같은 출처의 /api 로 데이터를 주고받습니다.
+- 회원·출석·쿠폰·리뷰·댓글·캐릭터·대화·코인은 PostgreSQL(라이브) 또는 SQLite(로컬)에 남습니다.
+- AI 캐릭터 대사는 Gemini(릴레이 경유 가능)로 만들고, 실패하면 화면이 기존 엔진으로 내려갑니다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+from datetime import datetime, timedelta
+from typing import Any
+
+from fastapi import Cookie, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import ai, content, tts
+from .db import KST, new_id, now_iso, store, today_kst
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+COOKIE = "sh_sid"
+SESSION_DAYS = 90
+GUEST_COINS = 200
+START_COINS = 300
+
+app = FastAPI(title="사운드하트", docs_url=None, redoc_url=None)
+
+
+# ---------------------------------------------------------------- helpers
+def _hash_pw(pw: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(8)
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), 120_000).hex()
+    return f"pbkdf2$120000${salt}${h}"
+
+
+def _check_pw(pw: str, stored: str) -> bool:
+    try:
+        _, it, salt, h = stored.split("$")
+        calc = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), int(it)).hex()
+        return hmac.compare_digest(calc, h)
+    except Exception:
+        return False
+
+
+def _email_ok(email: str) -> bool:
+    return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email or ""))
+
+
+def _clean(v, limit=200) -> str:
+    return re.sub(r"\s+", " ", str(v or "")).strip()[:limit]
+
+
+def user_of(sid: str | None) -> dict | None:
+    if not sid:
+        return None
+    row = store().one(
+        "SELECT u.* FROM sh_sessions s JOIN sh_users u ON u.id=s.user_id "
+        "WHERE s.token=? AND s.expires_at>?",
+        [sid, now_iso()],
+    )
+    return row
+
+
+def require_user(sid: str | None) -> dict:
+    u = user_of(sid)
+    if not u:
+        raise HTTPException(status_code=401, detail="login_required")
+    return u
+
+
+def _set_session(resp: Response, user_id: str) -> str:
+    token = secrets.token_urlsafe(24)
+    now = datetime.now(KST)
+    store().insert("sh_sessions", {
+        "token": token, "user_id": user_id, "created_at": now.isoformat(timespec="seconds"),
+        "expires_at": (now + timedelta(days=SESSION_DAYS)).isoformat(timespec="seconds"),
+    })
+    resp.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax",
+                    secure=os.environ.get("SH_COOKIE_SECURE", "1") == "1")
+    return token
+
+
+def _add_coins(user_id: str, delta: int, reason: str, ref: str = "") -> int:
+    s = store()
+    s.x("UPDATE sh_users SET coins=coins+? WHERE id=?", [delta, user_id])
+    s.insert("sh_coins", {"id": new_id(), "user_id": user_id, "delta": delta, "reason": reason,
+                          "ref": ref, "created_at": now_iso()})
+    row = s.one("SELECT coins FROM sh_users WHERE id=?", [user_id])
+    return int(row["coins"] if row else 0)
+
+
+def _coins_of(user_id: str) -> int:
+    row = store().one("SELECT coins FROM sh_users WHERE id=?", [user_id])
+    return int(row["coins"] if row else 0)
+
+
+def _streak(days: list[str]) -> int:
+    if not days:
+        return 0
+    have = set(days)
+    d = datetime.now(KST).date()
+    if d.isoformat() not in have:
+        d -= timedelta(days=1)
+    n = 0
+    while d.isoformat() in have:
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
+def _state_of(user_id: str) -> dict:
+    row = store().one("SELECT data FROM sh_state WHERE user_id=?", [user_id])
+    if not row:
+        return {}
+    try:
+        return json.loads(row["data"])
+    except Exception:
+        return {}
+
+
+def _gifts(user_id: str) -> list[dict]:
+    s = store()
+    if not s.one("SELECT id FROM sh_gifts WHERE user_id=? LIMIT 1", [user_id]):
+        for label, amount in (("가입 축하 코인", 100), ("주말 힐링 쿠폰", 50)):
+            s.insert("sh_gifts", {"id": new_id(), "user_id": user_id, "label": label,
+                                  "amount": amount, "claimed": 0, "created_at": now_iso()})
+    rows = s.q("SELECT * FROM sh_gifts WHERE user_id=? ORDER BY claimed, created_at DESC", [user_id])
+    return [{"id": r["id"], "label": r["label"], "amount": r["amount"], "claimed": bool(r["claimed"]),
+             "created_at": r["created_at"]} for r in rows]
+
+
+def _sessions_payload(user_id: str, limit_sessions: int = 12, limit_msgs: int = 40) -> dict:
+    s = store()
+    rows = s.q(
+        "SELECT * FROM sh_chat_sessions WHERE user_id=? ORDER BY updated_at DESC LIMIT ?",
+        [user_id, limit_sessions * 8],
+    )
+    out: dict[str, list] = {}
+    for r in rows:
+        lst = out.setdefault(r["char_id"], [])
+        if len(lst) >= limit_sessions:
+            continue
+        msgs = s.q(
+            "SELECT role, narr, text, created_at FROM sh_chat_msgs WHERE session_id=? "
+            "ORDER BY created_at DESC LIMIT ?", [r["id"], limit_msgs],
+        )
+        msgs = list(reversed(msgs))
+        lst.append({
+            "id": r["id"], "ts": _ts(r["created_at"]), "title": r["title"] or "대화",
+            "scenario": int(r["scenario"] or 0), "beat": int(r["beat"] or 0), "done": bool(r["done"]),
+            "msgs": [{"r": m["role"], "n": m["narr"] or "", "t": m["text"], "ts": _ts(m["created_at"])} for m in msgs],
+        })
+    for k in out:
+        out[k] = out[k][:limit_sessions]
+    return out
+
+
+def _ts(iso: str | None) -> int:
+    try:
+        return int(datetime.fromisoformat(iso).timestamp() * 1000)
+    except Exception:
+        return int(time.time() * 1000)
+
+
+def me_payload(user: dict) -> dict:
+    s = store()
+    uid = user["id"]
+    st = _state_of(uid)
+    att = s.q("SELECT day, coins FROM sh_attendance WHERE user_id=? ORDER BY day DESC LIMIT 60", [uid])
+    days = sorted([r["day"] for r in att])
+    likes = [r["target"] for r in s.q("SELECT target FROM sh_likes WHERE user_id=? AND kind='toon'", [uid])]
+    follows = [r["creator_id"] for r in s.q("SELECT creator_id FROM sh_follows WHERE user_id=?", [uid])]
+    shorts = [r["short_id"] for r in s.q("SELECT short_id FROM sh_shorts_likes WHERE user_id=?", [uid])]
+    unlocks = {}
+    for r in s.q("SELECT work_id, ep_no FROM sh_unlocks WHERE user_id=?", [uid]):
+        unlocks[f"{r['work_id']}:{r['ep_no']}"] = True
+    affinity = {r["char_id"]: int(r["value"]) for r in
+                s.q("SELECT char_id, value FROM sh_char_affinity WHERE user_id=?", [uid])}
+    unlocked: dict[str, dict] = {}
+    for r in s.q("SELECT char_id, card_idx FROM sh_char_unlocks WHERE user_id=?", [uid]):
+        unlocked.setdefault(r["char_id"], {})[str(r["card_idx"])] = True
+    fav = [r["char_id"] for r in s.q("SELECT char_id FROM sh_char_favs WHERE user_id=?", [uid])]
+    custom = []
+    for r in s.q("SELECT * FROM sh_characters WHERE user_id=? ORDER BY created_at DESC", [uid]):
+        custom.append({
+            "id": r["id"], "name": r["name"], "rel": r["rel"] or "나만의 캐릭터",
+            "role": r["role"] or r["rel"] or "나만의 캐릭터", "greeting": r["greeting"] or "",
+            "prompt": r["prompt"] or "", "genre": r["genre"] or "healing", "theme": r["theme"] or "rain",
+            "themeName": r["theme_name"] or "조용한 곳",
+            "tags": [t for t in (r["tags"] or "").split(",") if t],
+            "voiceId": r.get("voice_id") or "" if isinstance(r, dict) else "",
+            "createdAt": _ts(r["created_at"]),
+        })
+    reviews: dict[str, list] = {}
+    rows = s.q(
+        "SELECT r.*, u.name AS user_name FROM sh_reviews r JOIN sh_users u ON u.id=r.user_id "
+        "ORDER BY r.created_at DESC LIMIT 300", [])
+    for r in rows:
+        reviews.setdefault(r["work_id"], []).append({
+            "id": r["id"], "name": r["user_name"], "stars": int(r["stars"]), "text": r["body"],
+            "date": (r["created_at"] or "")[:10], "mine": r["user_id"] == uid,
+        })
+    comments: dict[str, list] = {}
+    crows = s.q(
+        "SELECT c.id, c.char_id, c.user_id, c.name, c.body, c.likes, "
+        "EXISTS(SELECT 1 FROM sh_comment_likes l WHERE l.comment_id=c.id AND l.user_id=?) AS liked "
+        "FROM sh_char_comments c ORDER BY c.created_at DESC LIMIT 400", [uid])
+    for r in crows:
+        comments.setdefault(r["char_id"], []).append({
+            "id": r["id"], "n": r["name"], "t": r["body"], "l": int(r["likes"]),
+            "mine": r["user_id"] == uid, "liked": bool(r["liked"]),
+        })
+    used_coupons = [r["code"] for r in s.q("SELECT code FROM sh_coupon_uses WHERE user_id=?", [uid])]
+    events = _events(uid)
+    return {
+        "user": {"id": uid, "name": user["name"], "avatar": user["avatar"] or "byeolbam",
+                 "coins": _coins_of(uid), "email": user["email"], "guest": bool(user["is_guest"])},
+        "attendance": {"last": days[-1] if days else None, "streak": _streak(days), "days": days},
+        "likes": likes, "follows": follows, "shortsLikes": shorts, "unlocks": unlocks,
+        "reviews": reviews, "comments": comments,
+        "chat": {"affinity": affinity, "unlocked": unlocked, "fav": fav, "custom": custom,
+                 "sessions": _sessions_payload(uid),
+                 "settings": (st.get("chat") or {}).get("settings") or {},
+                 "commentLikes": {}},
+        "gifts": _gifts(uid), "events": events, "usedCoupons": used_coupons,
+        "artistWorks": _user_works(uid),
+        "stats": {
+            "messages": int((s.one("SELECT COUNT(*) AS n FROM sh_chat_msgs WHERE user_id=?", [uid]) or {"n": 0})["n"]),
+            "sessions": int((s.one("SELECT COUNT(*) AS n FROM sh_chat_sessions WHERE user_id=?", [uid]) or {"n": 0})["n"]),
+        },
+    }
+
+
+def _events(uid: str) -> list[dict]:
+    s = store()
+    joined = {r["event_id"] for r in s.q("SELECT event_id FROM sh_event_joins WHERE user_id=?", [uid])}
+    rows = s.q("SELECT * FROM sh_events ORDER BY id")
+    out = []
+    for r in rows:
+        out.append({"id": r["id"], "title": r["title"], "summary": r["summary"] or "",
+                    "reward": int(r["reward"] or 0), "kind": r["kind"] or "", "joined": r["id"] in joined})
+    return out
+
+
+def _user_works(uid: str) -> list[dict]:
+    s = store()
+    rows = s.q("SELECT * FROM sh_works WHERE user_id=? ORDER BY created_at DESC", [uid])
+    out = []
+    for r in rows:
+        eps = s.q("SELECT n, title, body, minutes FROM sh_episodes WHERE work_id=? ORDER BY n", [r["id"]])
+        out.append({
+            "id": r["id"], "title": r["title"], "genre": r["genre"] or "healing", "desc": r["summary"] or "",
+            "cover": r["cover"] or "after-spring-rain", "author": r["author"] or "",
+            "createdAt": _ts(r["created_at"]),
+            "episodes": [{"n": e["n"], "title": e["title"], "body": e["body"] or "",
+                          "minutes": int(e["minutes"] or 10)} for e in eps],
+        })
+    return out
+
+
+# ---------------------------------------------------------------- static + health
+@app.on_event("startup")
+def _startup():
+    store().init()
+    content.seed()
+    ai.warm()
+
+
+@app.get("/api/health")
+def health():
+    s = store()
+    try:
+        n = (s.one("SELECT COUNT(*) AS n FROM sh_users") or {"n": 0})["n"]
+        db_ok = True
+    except Exception:
+        n, db_ok = 0, False
+    return {"ok": True, "db": "postgres" if s.is_pg else "sqlite", "db_ok": db_ok, "users": int(n),
+            "ai": {"enabled": ai.enabled(), "model": ai.model_name(),
+                   "relay": ai.base_url() != ai.GEMINI_BASE},
+            "tts": tts.stats()}
+
+
+# ---------------------------------------------------------------- 음성(신경망 TTS)
+@app.get("/api/tts/voices")
+def api_tts_voices():
+    return {"ok": True, "voices": [{"id": k, **v} for k, v in tts.VOICES.items()],
+            "tones": [{"id": k, **v} for k, v in tts.TONES.items()]}
+
+
+@app.get("/api/tts")
+async def api_tts(text: str, voice: str = "", tone: str = "warm", rate: str = "", pitch: str = ""):
+    """낭독 MP3. 오디오툰·쇼츠·보이스톡이 모두 이 길로 소리를 받습니다."""
+    sentence = tts.clean_text(text)
+    if not sentence:
+        raise HTTPException(400, "읽을 문장이 없어요")
+    data = await tts.synth(sentence, voice, tone, rate, pitch)
+    if not data:
+        raise HTTPException(503, "음성을 만들지 못했어요")
+    v, r, p = tts.params(voice, tone, rate, pitch)
+    etag = '"%s"' % hashlib.sha1(data).hexdigest()[:24]
+    return Response(content=data, media_type="audio/mpeg", headers={
+        "Cache-Control": "public, max-age=604800, immutable",
+        "ETag": etag,
+        "X-TTS-Voice": v,
+        "X-TTS-Rate": r,
+        "X-TTS-Pitch": p,
+    })
+
+
+# ---------------------------------------------------------------- auth
+@app.get("/api/me")
+def api_me(sh_sid: str | None = Cookie(default=None)):
+    u = user_of(sh_sid)
+    if not u:
+        return {"ok": True, "loggedIn": False}
+    store().x("UPDATE sh_users SET last_seen=? WHERE id=?", [now_iso(), u["id"]])
+    data = me_payload(u)
+    data["ok"] = True
+    data["loggedIn"] = True
+    return data
+
+
+@app.post("/api/auth/guest")
+def api_guest(response: Response, body: dict | None = None):
+    body = body or {}
+    uid = new_id()
+    name = _clean(body.get("name"), 12) or "게스트"
+    store().insert("sh_users", {
+        "id": uid, "email": None, "pw": None, "name": name, "avatar": "byeolbam",
+        "coins": GUEST_COINS, "is_guest": 1, "created_at": now_iso(), "last_seen": now_iso(),
+    })
+    _set_session(response, uid)
+    data = me_payload(store().one("SELECT * FROM sh_users WHERE id=?", [uid]))
+    data.update({"ok": True, "loggedIn": True})
+    return data
+
+
+@app.post("/api/auth/register")
+def api_register(response: Response, body: dict):
+    email = _clean(body.get("email"), 120).lower()
+    pw = str(body.get("password") or "")
+    name = _clean(body.get("name"), 12) or "밤하늘"
+    if not _email_ok(email):
+        raise HTTPException(400, "이메일 주소를 확인해 주세요")
+    if len(pw) < 6:
+        raise HTTPException(400, "비밀번호는 6자 이상으로 정해 주세요")
+    s = store()
+    if s.one("SELECT id FROM sh_users WHERE email=?", [email]):
+        raise HTTPException(409, "이미 가입된 이메일이에요. 로그인해 주세요")
+    uid = new_id()
+    s.x("INSERT INTO sh_users (id,email,pw,name,avatar,coins,is_guest,created_at,last_seen) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        [uid, email, _hash_pw(pw), name, "byeolbam", START_COINS, 0, now_iso(), now_iso()])
+    s.insert("sh_coins", {"id": new_id(), "user_id": uid, "delta": START_COINS, "reason": "signup",
+                          "ref": "", "created_at": now_iso()})
+    _set_session(response, uid)
+    data = me_payload(s.one("SELECT * FROM sh_users WHERE id=?", [uid]))
+    data.update({"ok": True, "loggedIn": True})
+    return data
+
+
+@app.post("/api/auth/login")
+def api_login(response: Response, body: dict):
+    email = _clean(body.get("email"), 120).lower()
+    pw = str(body.get("password") or "")
+    u = store().one("SELECT * FROM sh_users WHERE email=?", [email])
+    if not u or not u["pw"] or not _check_pw(pw, u["pw"]):
+        raise HTTPException(401, "이메일 또는 비밀번호가 맞지 않아요")
+    _set_session(response, u["id"])
+    data = me_payload(u)
+    data.update({"ok": True, "loggedIn": True})
+    return data
+
+
+@app.post("/api/auth/demo")
+def api_demo(response: Response, body: dict | None = None):
+    """1클릭 체험 로그인 — 새 체험 계정을 만들어 바로 시작합니다."""
+    body = body or {}
+    names = ["별빛여행자", "밤의산책자", "새벽라디오", "안개정원", "달빛서점"]
+    name = _clean(body.get("name"), 12) or secrets.choice(names)
+    uid = new_id()
+    s = store()
+    s.insert("sh_users", {"id": uid, "email": None, "pw": None, "name": name, "avatar": "dalbit",
+                          "coins": 500, "is_guest": 1, "created_at": now_iso(), "last_seen": now_iso()})
+    s.insert("sh_coins", {"id": new_id(), "user_id": uid, "delta": 500, "reason": "demo",
+                          "ref": "", "created_at": now_iso()})
+    _set_session(response, uid)
+    data = me_payload(s.one("SELECT * FROM sh_users WHERE id=?", [uid]))
+    data.update({"ok": True, "loggedIn": True, "demo": True})
+    return data
+
+
+@app.post("/api/auth/logout")
+def api_logout(response: Response, sh_sid: str | None = Cookie(default=None)):
+    if sh_sid:
+        store().x("DELETE FROM sh_sessions WHERE token=?", [sh_sid])
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- state sync
+@app.put("/api/state")
+def api_put_state(body: dict, sh_sid: str | None = Cookie(default=None)):
+    """화면이 바꾼 상태를 받아 저장합니다. 코인은 서버가 정하므로 받지 않습니다."""
+    u = require_user(sh_sid)
+    uid = u["id"]
+    s = store()
+    chat = body.get("chat") or {}
+    clean = {
+        "chat": {"settings": chat.get("settings") or {}, "fav": chat.get("fav") or []},
+        "loggedIn": True,
+        "name": _clean(body.get("name"), 12) or u["name"],
+        "avatar": _clean(body.get("avatar"), 30) or (u["avatar"] or "byeolbam"),
+    }
+    data = json.dumps(clean, ensure_ascii=False)
+    s.upsert("sh_state", {"user_id": uid, "data": data, "updated_at": now_iso()}, ["user_id"])
+    if clean["name"] != u["name"] or clean["avatar"] != (u["avatar"] or ""):
+        s.x("UPDATE sh_users SET name=?, avatar=? WHERE id=?", [clean["name"], clean["avatar"], uid])
+
+    # 목록류는 표로 옮겨 다시 열었을 때·다른 기기에서도 그대로 보이게 합니다.
+    for target in body.get("likes") or []:
+        s.upsert("sh_likes", {"user_id": uid, "kind": "toon", "target": str(target),
+                              "created_at": now_iso()}, ["user_id", "kind", "target"], [])
+    for target in body.get("shortsLikes") or []:
+        s.upsert("sh_shorts_likes", {"user_id": uid, "short_id": str(target),
+                                     "created_at": now_iso()}, ["user_id", "short_id"], [])
+    for creator in body.get("follows") or []:
+        s.upsert("sh_follows", {"user_id": uid, "creator_id": str(creator),
+                                "created_at": now_iso()}, ["user_id", "creator_id"], [])
+    for key in (body.get("unlocks") or {}):
+        if ":" not in str(key):
+            continue
+        wid, ep = str(key).rsplit(":", 1)
+        s.upsert("sh_unlocks", {"user_id": uid, "work_id": wid, "ep_no": int(ep or 1),
+                                "created_at": now_iso()}, ["user_id", "work_id", "ep_no"], [])
+    for cid, val in (chat.get("affinity") or {}).items():
+        try:
+            v = int(val)
+        except Exception:
+            continue
+        row = s.one("SELECT value FROM sh_char_affinity WHERE user_id=? AND char_id=?", [uid, cid])
+        top = max(v, int(row["value"]) if row else 0)
+        s.upsert("sh_char_affinity", {"user_id": uid, "char_id": cid, "value": top},
+                 ["user_id", "char_id"], ["value"])
+    for cid, cards in (chat.get("unlocked") or {}).items():
+        for idx in (cards or {}):
+            s.upsert("sh_char_unlocks", {"user_id": uid, "char_id": cid, "card_idx": int(idx),
+                                         "created_at": now_iso()}, ["user_id", "char_id", "card_idx"], [])
+    for cid in chat.get("fav") or []:
+        s.upsert("sh_char_favs", {"user_id": uid, "char_id": str(cid), "created_at": now_iso()},
+                 ["user_id", "char_id"], [])
+    for item in chat.get("custom") or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        s.upsert("sh_characters", {
+            "id": str(item["id"])[:32], "user_id": uid, "name": _clean(item.get("name"), 20),
+            "rel": _clean(item.get("rel"), 40), "role": _clean(item.get("role"), 40),
+            "greeting": _clean(item.get("greeting"), 120), "prompt": _clean(item.get("prompt"), 300),
+            "genre": _clean(item.get("genre"), 20), "theme": _clean(item.get("theme"), 20),
+            "theme_name": _clean(item.get("themeName"), 30),
+            "tags": ",".join(_clean(t, 20) for t in (item.get("tags") or [])[:5]),
+            "voice_id": _clean(item.get("voiceId"), 40),
+            "created_at": now_iso(),
+        }, ["id"], ["name", "rel", "role", "greeting", "prompt", "genre", "theme", "theme_name", "tags", "voice_id"])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- rewards
+@app.post("/api/attendance")
+def api_attendance(sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    uid = u["id"]
+    day = today_kst()
+    s = store()
+    if s.one("SELECT day FROM sh_attendance WHERE user_id=? AND day=?", [uid, day]):
+        days = [r["day"] for r in s.q("SELECT day FROM sh_attendance WHERE user_id=? ORDER BY day", [uid])]
+        return {"ok": True, "already": True, "coins": _coins_of(uid), "streak": _streak(days), "days": days}
+    days = [r["day"] for r in s.q("SELECT day FROM sh_attendance WHERE user_id=? ORDER BY day", [uid])]
+    y = (datetime.now(KST).date() - timedelta(days=1)).isoformat()
+    got = 30 + (100 if y in days and (_streak(days) + 1) % 7 == 0 else 0)
+    s.insert("sh_attendance", {"user_id": uid, "day": day, "coins": got, "created_at": now_iso()})
+    coins = _add_coins(uid, got, "attendance", day)
+    days = sorted(days + [day])
+    return {"ok": True, "already": False, "got": got, "coins": coins, "streak": _streak(days), "days": days}
+
+
+@app.post("/api/coupons/redeem")
+def api_coupon(body: dict, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    code = _clean(body.get("code"), 30).upper()
+    if not code:
+        raise HTTPException(400, "쿠폰 코드를 입력해 주세요")
+    s = store()
+    c = s.one("SELECT * FROM sh_coupons WHERE code=?", [code])
+    if not c:
+        raise HTTPException(404, "없는 쿠폰 코드예요")
+    if c["max_uses"] and int(c["uses"]) >= int(c["max_uses"]):
+        raise HTTPException(409, "쿠폰 사용 한도가 끝났어요")
+    if s.one("SELECT code FROM sh_coupon_uses WHERE user_id=? AND code=?", [u["id"], code]):
+        raise HTTPException(409, "이미 사용한 쿠폰이에요")
+    s.insert("sh_coupon_uses", {"user_id": u["id"], "code": code, "created_at": now_iso()})
+    s.x("UPDATE sh_coupons SET uses=uses+1 WHERE code=?", [code])
+    coins = _add_coins(u["id"], int(c["amount"]), "coupon", code)
+    return {"ok": True, "amount": int(c["amount"]), "label": c["label"] or code, "coins": coins}
+
+
+@app.post("/api/gifts/{gift_id}/claim")
+def api_claim_gift(gift_id: str, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    s = store()
+    g = s.one("SELECT * FROM sh_gifts WHERE id=? AND user_id=?", [gift_id, u["id"]])
+    if not g:
+        raise HTTPException(404, "선물을 찾을 수 없어요")
+    if g["claimed"]:
+        return {"ok": True, "already": True, "coins": _coins_of(u["id"]), "amount": int(g["amount"])}
+    s.x("UPDATE sh_gifts SET claimed=1 WHERE id=?", [gift_id])
+    coins = _add_coins(u["id"], int(g["amount"]), "gift", g["label"])
+    return {"ok": True, "amount": int(g["amount"]), "coins": coins}
+
+
+@app.post("/api/events/{event_id}/join")
+def api_join_event(event_id: str, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    s = store()
+    e = s.one("SELECT * FROM sh_events WHERE id=?", [event_id])
+    if not e:
+        raise HTTPException(404, "이벤트를 찾을 수 없어요")
+    if s.one("SELECT event_id FROM sh_event_joins WHERE user_id=? AND event_id=?", [u["id"], event_id]):
+        return {"ok": True, "already": True, "coins": _coins_of(u["id"]), "reward": int(e["reward"])}
+    s.insert("sh_event_joins", {"user_id": u["id"], "event_id": event_id, "created_at": now_iso()})
+    coins = _add_coins(u["id"], int(e["reward"]), "event", event_id)
+    return {"ok": True, "reward": int(e["reward"]), "coins": coins}
+
+
+@app.post("/api/spend")
+def api_spend(body: dict, sh_sid: str | None = Cookie(default=None)):
+    """코인 쓰기 — 회차 해금·장면 해금·할인관 구매. 서버가 잔액을 확인하고 차감합니다."""
+    u = require_user(sh_sid)
+    try:
+        amount = int(body.get("amount") or 0)
+    except Exception:
+        raise HTTPException(400, "금액이 올바르지 않아요")
+    kind = _clean(body.get("kind"), 20) or "etc"
+    ref = _clean(body.get("ref"), 60)
+    if amount <= 0:
+        raise HTTPException(400, "금액이 올바르지 않아요")
+    s = store()
+    if kind == "episode" and ref:
+        wid, ep = (ref.rsplit(":", 1) + ["1"])[:2] if ":" in ref else (ref, "1")
+        if s.one("SELECT work_id FROM sh_unlocks WHERE user_id=? AND work_id=? AND ep_no=?",
+                 [u["id"], wid, int(ep or 1)]):
+            return {"ok": True, "already": True, "coins": _coins_of(u["id"])}
+    coins = _coins_of(u["id"])
+    if coins < amount:
+        raise HTTPException(402, "코인이 부족해요")
+    coins = _add_coins(u["id"], -amount, kind, ref)
+    if kind == "episode" and ref:
+        wid, ep = (ref.rsplit(":", 1) + ["1"])[:2] if ":" in ref else (ref, "1")
+        s.upsert("sh_unlocks", {"user_id": u["id"], "work_id": wid, "ep_no": int(ep or 1),
+                                "created_at": now_iso()}, ["user_id", "work_id", "ep_no"], [])
+    return {"ok": True, "coins": coins}
+
+
+# ---------------------------------------------------------------- reviews / comments
+@app.get("/api/works/{work_id}/reviews")
+def api_reviews(work_id: str, sh_sid: str | None = Cookie(default=None)):
+    u = user_of(sh_sid)
+    uid = u["id"] if u else ""
+    rows = store().q(
+        "SELECT r.*, u.name AS user_name FROM sh_reviews r JOIN sh_users u ON u.id=r.user_id "
+        "WHERE r.work_id=? ORDER BY r.created_at DESC LIMIT 100", [work_id])
+    return {"ok": True, "reviews": [
+        {"id": r["id"], "name": r["user_name"], "stars": int(r["stars"]), "text": r["body"],
+         "date": (r["created_at"] or "")[:10], "mine": r["user_id"] == uid} for r in rows]}
+
+
+@app.post("/api/works/{work_id}/reviews")
+def api_add_review(work_id: str, body: dict, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    text = _clean(body.get("body"), 400)
+    if len(text) < 2:
+        raise HTTPException(400, "리뷰 내용을 조금 더 적어 주세요")
+    try:
+        stars = max(1, min(5, int(body.get("stars") or 5)))
+    except Exception:
+        stars = 5
+    s = store()
+    s.insert("sh_reviews", {"id": new_id(), "user_id": u["id"], "work_id": work_id,
+                            "stars": stars, "body": text, "created_at": now_iso()})
+    return api_reviews(work_id, sh_sid)
+
+
+@app.delete("/api/reviews/{review_id}")
+def api_del_review(review_id: str, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    store().x("DELETE FROM sh_reviews WHERE id=? AND user_id=?", [review_id, u["id"]])
+    return {"ok": True}
+
+
+@app.get("/api/chars/{char_id}/comments")
+def api_comments(char_id: str, sh_sid: str | None = Cookie(default=None)):
+    u = user_of(sh_sid)
+    uid = u["id"] if u else ""
+    rows = store().q(
+        "SELECT c.*, EXISTS(SELECT 1 FROM sh_comment_likes l WHERE l.comment_id=c.id AND l.user_id=?) AS liked "
+        "FROM sh_char_comments c WHERE c.char_id=? ORDER BY c.created_at DESC LIMIT 100", [uid, char_id])
+    return {"ok": True, "comments": [
+        {"id": r["id"], "n": r["name"], "t": r["body"], "l": int(r["likes"]),
+         "mine": r["user_id"] == uid, "liked": bool(r["liked"])} for r in rows]}
+
+
+@app.post("/api/chars/{char_id}/comments")
+def api_add_comment(char_id: str, body: dict, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    text = _clean(body.get("body"), 200)
+    if not text:
+        raise HTTPException(400, "댓글 내용을 입력해 주세요")
+    store().insert("sh_char_comments", {
+        "id": new_id(), "user_id": u["id"], "char_id": char_id, "name": _clean(body.get("name"), 12) or u["name"],
+        "body": text, "likes": 0, "created_at": now_iso(),
+    })
+    return api_comments(char_id, sh_sid)
+
+
+@app.post("/api/comments/{comment_id}/like")
+def api_like_comment(comment_id: str, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    s = store()
+    row = s.one("SELECT 1 AS x FROM sh_comment_likes WHERE user_id=? AND comment_id=?", [u["id"], comment_id])
+    if row:
+        s.x("DELETE FROM sh_comment_likes WHERE user_id=? AND comment_id=?", [u["id"], comment_id])
+        s.x("UPDATE sh_char_comments SET likes=CASE WHEN likes>0 THEN likes-1 ELSE 0 END WHERE id=?", [comment_id])
+        liked = False
+    else:
+        s.insert("sh_comment_likes", {"user_id": u["id"], "comment_id": comment_id, "created_at": now_iso()})
+        s.x("UPDATE sh_char_comments SET likes=likes+1 WHERE id=?", [comment_id])
+        liked = True
+    n = s.one("SELECT likes FROM sh_char_comments WHERE id=?", [comment_id])
+    return {"ok": True, "liked": liked, "likes": int(n["likes"]) if n else 0}
+
+
+# ---------------------------------------------------------------- chat
+_rl: dict[str, list[float]] = {}
+
+
+def _rate_ok(uid: str, limit=40, window=60) -> bool:
+    now = time.time()
+    arr = [t for t in _rl.get(uid, []) if now - t < window]
+    if len(arr) >= limit:
+        _rl[uid] = arr
+        return False
+    arr.append(now)
+    _rl[uid] = arr
+    return True
+
+
+@app.get("/api/chat/live")
+def api_chat_live(limit: int = 12):
+    """캐릭터들이 방금 나눈 대사 — 로비의 실시간 대화 피드."""
+    rows = store().q(
+        "SELECT char_id, char_name, narr, text, created_at FROM sh_chat_msgs "
+        "WHERE role='c' ORDER BY created_at DESC LIMIT ?", [max(1, min(40, limit))])
+    return {"ok": True, "live": [
+        {"charId": r["char_id"], "name": r["char_name"] or r["char_id"], "narr": r["narr"] or "",
+         "text": r["text"], "ts": _ts(r["created_at"])} for r in rows]}
+
+
+@app.post("/api/chat/send")
+def api_chat_send(body: dict, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    uid = u["id"]
+    text = _clean(body.get("text"), 400)
+    if not text:
+        raise HTTPException(400, "메시지를 입력해 주세요")
+    if not _rate_ok(uid):
+        raise HTTPException(429, "잠시 후 다시 말을 걸어 주세요")
+    char = body.get("char") or {}
+    cid = _clean(char.get("id"), 40) or "seoha"
+    cname = _clean(char.get("name"), 20) or cid
+    sess = body.get("session") or {}
+    sid = _clean(sess.get("id"), 40) or new_id()
+    tone = _clean(body.get("tone"), 12)
+    s = store()
+    s.upsert("sh_chat_sessions", {
+        "id": sid, "user_id": uid, "char_id": cid, "title": _clean(sess.get("title"), 40) or "대화",
+        "scenario": int(sess.get("scenario") or 0), "beat": int(sess.get("beat") or 0),
+        "done": 1 if sess.get("done") else 0, "created_at": now_iso(), "updated_at": now_iso(),
+        "char_name": cname,
+    }, ["id"], ["title", "scenario", "beat", "done", "updated_at", "char_name"])
+    s.insert("sh_chat_msgs", {"id": new_id(), "session_id": sid, "user_id": uid, "char_id": cid,
+                              "char_name": cname, "role": "u", "narr": "", "text": text,
+                              "source": "user", "created_at": now_iso()})
+    history = sess.get("msgs") if isinstance(sess.get("msgs"), list) else []
+    out = ai.reply(char, body.get("scenario") or {}, text, history, tone)
+    if out:
+        s.insert("sh_chat_msgs", {"id": new_id(), "session_id": sid, "user_id": uid, "char_id": cid,
+                                  "char_name": cname, "role": "c", "narr": out.get("n", ""),
+                                  "text": out["t"], "source": out.get("source", "gemini"),
+                                  "created_at": now_iso()})
+        s.x("UPDATE sh_char_affinity SET value=MIN(100, value+4) WHERE user_id=? AND char_id=?", [uid, cid])
+        return {"ok": True, "reply": {"n": out.get("n", ""), "t": out["t"]},
+                "chips": out.get("chips") or [], "source": out.get("source", "gemini")}
+    return {"ok": True, "reply": None, "source": "fallback"}
+
+
+@app.get("/api/chat/sessions")
+def api_sessions(char: str | None = None, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    payload = _sessions_payload(u["id"])
+    if char:
+        return {"ok": True, "sessions": payload.get(char, [])}
+    return {"ok": True, "sessions": payload}
+
+
+@app.post("/api/chat/sessions")
+def api_new_session(body: dict, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    sid = _clean(body.get("id"), 40) or new_id()
+    store().upsert("sh_chat_sessions", {
+        "id": sid, "user_id": u["id"], "char_id": _clean(body.get("char_id"), 40),
+        "title": _clean(body.get("title"), 40) or "대화", "scenario": int(body.get("scenario") or 0),
+        "beat": 0, "done": 0, "created_at": now_iso(), "updated_at": now_iso(),
+        "char_name": _clean(body.get("char_name"), 20),
+    }, ["id"], ["updated_at"])
+    intro = body.get("intro") or {}
+    if intro.get("t"):
+        store().insert("sh_chat_msgs", {
+            "id": new_id(), "session_id": sid, "user_id": u["id"],
+            "char_id": _clean(body.get("char_id"), 40), "char_name": _clean(body.get("char_name"), 20),
+            "role": "c", "narr": _clean(intro.get("n"), 160), "text": _clean(intro.get("t"), 400),
+            "source": "intro", "created_at": now_iso(),
+        })
+    return {"ok": True, "id": sid}
+
+
+# ---------------------------------------------------------------- creator studio
+@app.post("/api/works")
+def api_create_work(body: dict, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    title = _clean(body.get("title"), 40)
+    if len(title) < 2:
+        raise HTTPException(400, "작품 제목을 입력해 주세요")
+    episodes = body.get("episodes") or []
+    if not isinstance(episodes, list) or not episodes:
+        raise HTTPException(400, "1화 이상 등록해 주세요")
+    s = store()
+    wid = "u" + new_id()[:12]
+    s.insert("sh_works", {"id": wid, "user_id": u["id"], "title": title,
+                          "genre": _clean(body.get("genre"), 20) or "healing",
+                          "summary": _clean(body.get("desc"), 300),
+                          "cover": _clean(body.get("cover"), 40) or "after-spring-rain",
+                          "author": _clean(body.get("author"), 20) or u["name"],
+                          "created_at": now_iso()})
+    for i, ep in enumerate(episodes[:20], start=1):
+        t = _clean(ep.get("title"), 40)
+        if not t:
+            continue
+        s.insert("sh_episodes", {"id": new_id(), "work_id": wid, "n": i, "title": t,
+                                 "body": _clean(ep.get("body"), 4000),
+                                 "minutes": max(1, min(60, int(ep.get("minutes") or 8))),
+                                 "created_at": now_iso()})
+    return {"ok": True, "work": [w for w in _user_works(u["id"]) if w["id"] == wid][0]}
+
+
+@app.get("/api/works")
+def api_works_list():
+    s = store()
+    rows = s.q("SELECT w.*, u.name AS user_name FROM sh_works w JOIN sh_users u ON u.id=w.user_id "
+               "ORDER BY w.created_at DESC LIMIT 60")
+    out = []
+    for r in rows:
+        eps = s.q("SELECT n, title, body, minutes FROM sh_episodes WHERE work_id=? ORDER BY n", [r["id"]])
+        out.append({"id": r["id"], "title": r["title"], "genre": r["genre"] or "healing",
+                    "desc": r["summary"] or "", "cover": r["cover"], "author": r["user_name"],
+                    "createdAt": _ts(r["created_at"]),
+                    "episodes": [{"n": e["n"], "title": e["title"], "body": e["body"] or "",
+                                  "minutes": int(e["minutes"] or 10)} for e in eps]})
+    return {"ok": True, "works": out}
+
+
+# ---------------------------------------------------------------- static files
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(ROOT, "index.html"))
+
+
+app.mount("/assets", StaticFiles(directory=os.path.join(ROOT, "assets")), name="assets")
+
+
+@app.exception_handler(HTTPException)
+def _http_error(request: Request, exc: HTTPException):
+    return JSONResponse({"ok": False, "error": exc.detail}, status_code=exc.status_code,
+                        headers=getattr(exc, "headers", None) or {})

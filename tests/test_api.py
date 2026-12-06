@@ -1,0 +1,249 @@
+"""사운드하트 API 시험 — SQLite 임시 DB 로 서버를 세우고 실제 요청을 보냅니다."""
+
+import json
+import os
+import sys
+import tempfile
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+TMP = tempfile.mkdtemp(prefix="sh-test-")
+os.environ["SH_DB"] = os.path.join(TMP, "test.db")
+os.environ["SH_COOKIE_SECURE"] = "0"
+os.environ.pop("DATABASE_URL", None)
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from server import ai, app as appmod  # noqa: E402
+from server.db import store  # noqa: E402
+
+client = TestClient(appmod.app)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _init():
+    store().init()
+    appmod.content.seed()
+    yield
+
+
+def demo():
+    c = TestClient(appmod.app)
+    r = c.post("/api/auth/demo", json={})
+    assert r.status_code == 200, r.text
+    return c, r.json()
+
+
+def test_health():
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] and body["db_ok"]
+
+
+def test_guest_and_me():
+    c = TestClient(appmod.app)
+    r = c.post("/api/auth/guest", json={})
+    assert r.status_code == 200
+    me = c.get("/api/me").json()
+    assert me["loggedIn"] and me["user"]["coins"] == 200
+    assert me["user"]["guest"] is True
+
+
+def test_register_login_password():
+    c = TestClient(appmod.app)
+    email = "tester@example.com"
+    r = c.post("/api/auth/register", json={"email": email, "password": "secret123", "name": "시험"})
+    assert r.status_code == 200, r.text
+    assert r.json()["user"]["coins"] == 300
+    c2 = TestClient(appmod.app)
+    assert c2.post("/api/auth/login", json={"email": email, "password": "nope"}).status_code == 401
+    r = c2.post("/api/auth/login", json={"email": email, "password": "secret123"})
+    assert r.status_code == 200
+    assert c2.get("/api/me").json()["loggedIn"]
+    c3 = TestClient(appmod.app)
+    assert c3.post("/api/auth/register", json={"email": email, "password": "secret123"}).status_code == 409
+
+
+def test_attendance_once_per_day():
+    c, me = demo()
+    before = me["user"]["coins"]
+    r = c.post("/api/attendance").json()
+    assert r["ok"] and r["got"] == 30 and r["coins"] == before + 30
+    r2 = c.post("/api/attendance").json()
+    assert r2["already"] is True and r2 ["coins"] == before + 30
+
+
+def test_coupon_codes():
+    c, me = demo()
+    r = c.post("/api/coupons/redeem", json={"code": "welcome500"}).json()
+    assert r["ok"] and r["amount"] == 500 and r["coins"] == me["user"]["coins"] + 500
+    assert c.post("/api/coupons/redeem", json={"code": "WELCOME500"}).status_code == 409
+    assert c.post("/api/coupons/redeem", json={"code": "NOPE"}).status_code == 404
+
+
+def test_gift_claim():
+    c, me = demo()
+    gift = me["gifts"][0]
+    r = c.post(f"/api/gifts/{gift['id']}/claim").json()
+    assert r["ok"] and r["coins"] == me["user"]["coins"] + gift["amount"]
+    r2 = c.post(f"/api/gifts/{gift['id']}/claim").json()
+    assert r2["already"] is True
+
+
+def test_event_join_once():
+    c, me = demo()
+    ev = [e for e in me["events"] if e["reward"] > 0][0]
+    r = c.post(f"/api/events/{ev['id']}/join").json()
+    assert r["reward"] == ev["reward"]
+    assert c.post(f"/api/events/{ev['id']}/join").json()["already"] is True
+
+
+def test_spend_and_unlock(monkeypatch):
+    c, me = demo()
+    r = c.post("/api/spend", json={"amount": 15, "kind": "episode", "ref": "w02:2"}).json()
+    assert r["ok"] and r["coins"] == me["user"]["coins"] - 15
+    me2 = c.get("/api/me").json()
+    assert me2["unlocks"].get("w02:2") is True
+    # 같은 회차를 다시 사지 않는다
+    r2 = c.post("/api/spend", json={"amount": 15, "kind": "episode", "ref": "w02:2"}).json()
+    assert r2["already"] is True
+    # 잔액보다 큰 금액은 거절
+    assert c.post("/api/spend", json={"amount": 99999, "kind": "etc", "ref": "x"}).status_code == 402
+
+
+def test_state_sync_persists_likes_and_custom_character():
+    c, me = demo()
+    payload = {
+        "likes": ["w01", "w02"], "shortsLikes": ["s01"], "follows": ["c1"],
+        "unlocks": {"w01:2": True}, "name": "상태시험",
+        "chat": {"fav": ["seoha"], "affinity": {"seoha": 42}, "unlocked": {"seoha": {"0": True}},
+                 "custom": [{"id": "myabc", "name": "하늘", "rel": "옥상 이웃", "greeting": "또 왔네요.",
+                             "prompt": "말수가 적다", "genre": "healing", "theme": "rain",
+                             "themeName": "비 오는 창가", "tags": ["나만의"]}],
+                 "settings": {"chips": True, "auto": False, "voice": True, "tone": "calm"}},
+    }
+    assert c.put("/api/state", json=payload).status_code == 200
+    me2 = c.get("/api/me").json()
+    assert set(me2["likes"]) == {"w01", "w02"}
+    assert me2["chat"]["affinity"]["seoha"] == 42
+    assert me2["chat"]["unlocked"]["seoha"]["0"] is True
+    assert me2["chat"]["fav"] == ["seoha"]
+    assert me2["chat"]["custom"][0]["name"] == "하늘"
+    assert me2["chat"]["settings"]["tone"] == "calm"
+    assert me2["user"]["name"] == "상태시험"
+
+
+def test_reviews_roundtrip():
+    c, me = demo()
+    r = c.post("/api/works/w01/reviews", json={"stars": 5, "body": "목소리가 정말 좋아요"}).json()
+    assert r["ok"] and any(x["mine"] for x in r["reviews"])
+    rid = [x for x in r["reviews"] if x["mine"]][0]["id"]
+    other = TestClient(appmod.app)
+    other.post("/api/auth/demo", json={})
+    pub = other.get("/api/works/w01/reviews").json()["reviews"]
+    assert any(x["text"] == "목소리가 정말 좋아요" and not x["mine"] for x in pub)
+    assert c.delete(f"/api/reviews/{rid}").json()["ok"]
+    assert not any(x["id"] == rid for x in c.get("/api/works/w01/reviews").json()["reviews"])
+
+
+def test_comments_and_like():
+    c, me = demo()
+    r = c.post("/api/chars/seoha/comments", json={"body": "별 심는 장면 좋아요"}).json()
+    mine = [x for x in r["comments"] if x["mine"]][0]
+    other = TestClient(appmod.app)
+    other.post("/api/auth/demo", json={})
+    liked = other.post(f"/api/comments/{mine['id']}/like").json()
+    assert liked["liked"] is True and liked["likes"] == 1
+    again = other.post(f"/api/comments/{mine['id']}/like").json()
+    assert again["liked"] is False and again["likes"] == 0
+
+
+def test_chat_uses_ai_and_falls_back(monkeypatch):
+    c, me = demo()
+    body = {
+        "text": "안녕하세요, 처음 뵙네요.",
+        "char": {"id": "seoha", "name": "서하", "role": "정원사", "genre": "fantasy"},
+        "scenario": {"title": "별이 떨어진 밤", "desc": "정원의 문을 두드리는 밤"},
+        "session": {"id": "sess-ai", "title": "별이 떨어진 밤", "scenario": 0, "beat": 0,
+                    "msgs": [{"r": "u", "t": "안녕하세요"}]},
+    }
+    monkeypatch.setattr(ai, "reply", lambda *a, **k: {"n": "*별을 내려놓는다*", "t": "어서 와요.", "chips": ["별 보러 왔어요"], "source": "gemini"})
+    r = c.post("/api/chat/send", json=body).json()
+    assert r["reply"]["t"] == "어서 와요." and r["source"] == "gemini"
+    live = c.get("/api/chat/live").json()["live"]
+    assert any(x["text"] == "어서 와요." for x in live)
+    sessions = c.get("/api/chat/sessions").json()["sessions"]
+    assert "seoha" in sessions and len(sessions["seoha"][0]["msgs"]) >= 2
+
+    monkeypatch.setattr(ai, "reply", lambda *a, **k: None)
+    r2 = c.post("/api/chat/send", json=body).json()
+    assert r2["reply"] is None and r2["source"] == "fallback"
+
+
+def test_ai_parse_reply_forms():
+    payload = {"candidates": [{"content": {"parts": [{"text": json.dumps({"narr": "고개를 끄덕인다", "say": "그렇군요.", "chips": ["더 말해줘요"]})}]}}]}
+    out = ai.parse_reply(payload)
+    assert out["t"] == "그렇군요." and out["n"] == "*고개를 끄덕인다*"
+    assert ai.parse_reply({"candidates": [{"content": {"parts": [{"text": "*창밖을 본다* 비가 오네요."}]}}]})["n"] == "*창밖을 본다*"
+    assert ai.parse_reply({"candidates": []}) is None
+
+
+def test_creator_studio_work():
+    c, me = demo()
+    body = {"title": "내가 만든 밤", "genre": "healing", "desc": "잠들기 전 이야기",
+            "episodes": [{"title": "1화 첫 밤", "body": "조용한 방, 창밖에 비가 온다.", "minutes": 6},
+                         {"title": "2화 두 번째 밤", "body": "별을 세는 목소리.", "minutes": 7}]}
+    r = c.post("/api/works", json=body).json()
+    assert r["ok"] and len(r["work"]["episodes"]) == 2
+    lst = c.get("/api/works").json()["works"]
+    assert any(w["title"] == "내가 만한 밤" or w["title"] == "내가 만든 밤" for w in lst)
+    assert c.post("/api/works", json={"title": "1"}).status_code == 400
+
+
+def test_login_required():
+    anon = TestClient(appmod.app)
+    assert anon.post("/api/attendance").status_code == 401
+    assert anon.put("/api/state", json={}).status_code == 401
+    assert anon.post("/api/chat/send", json={"text": "hi"}).status_code == 401
+
+
+def test_tts_returns_mpeg(monkeypatch):
+    """낭독 MP3 — 실제 신경망 호출은 가짜로 바꾸고 응답 형식·캐시를 확인합니다."""
+    fake = b"\xff\xf3\x64\xc4" + b"\x00" * 4000
+
+    async def _synth(text, voice="", tone="warm", rate="", pitch=""):
+        return fake
+
+    monkeypatch.setattr(appmod.tts, "synth", _synth)
+    r = client.get("/api/tts", params={"text": "비가 오는 날엔 유난히 누군가가 보고 싶어지지 않나요", "tone": "calm"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("audio/mpeg")
+    assert len(r.content) == len(fake) and r.content[:2] == b"\xff\xf3"
+    assert r.headers.get("x-tts-voice") in appmod.tts.VOICES
+    assert client.get("/api/tts", params={"text": "   "}).status_code == 400
+
+
+def test_tts_params_and_clean():
+    import server.tts as T
+    assert T.clean_text("*창밖을 본다* 비가 오네요.") == "비가 오네요."
+    v, r, p = T.params("nope", "sleepy", "", "")
+    assert v == "ko-KR-SunHiNeural" and r == "-18%" and p == "-6Hz"
+    v, r, p = T.params("ko-KR-InJoonNeural", "warm", "..", "x")
+    assert v == "ko-KR-InJoonNeural" and r == "-6%"
+    assert len(T.clean_text("가" * 1000)) == T.MAX_CHARS
+
+
+def test_tts_live_edge():
+    """edge-tts 실제 호출(네트워크 없으면 건너뜀)."""
+    import asyncio
+    import server.tts as T
+    try:
+        data = asyncio.run(T.synth("오늘 하루도 수고했어요."))
+    except Exception:
+        pytest.skip("edge-tts 네트워크 없음")
+    if not data:
+        pytest.skip("edge-tts 응답 없음")
+    assert len(data) > 2000 and data[:2] in (b"\xff\xf3", b"\xff\xfb", b"ID")
