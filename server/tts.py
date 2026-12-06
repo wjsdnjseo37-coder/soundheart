@@ -30,8 +30,6 @@ VOICES = {
     "ko-KR-SunHiNeural": {"label": "다정한 여성", "gender": "f", "default": True, "gemini": "Aoede"},
     "ko-KR-InJoonNeural": {"label": "차분한 남성", "gender": "m", "gemini": "Charon"},
     "ko-KR-HyunsuMultilingualNeural": {"label": "낮고 깊은 남성", "gender": "m", "gemini": "Fenrir"},
-    "ko-KR-JiMinNeural": {"label": "밝은 여성", "gender": "f", "gemini": "Kore"},
-    "ko-KR-SeoHyeonNeural": {"label": "부드러운 여성", "gender": "f", "gemini": "Leda"},
 }
 
 # 톤 = 캐릭터·장면 분위기. (rate %, pitch Hz, volume %)
@@ -381,13 +379,21 @@ def _prosody(seg: dict, tone: str, idx: int) -> tuple[str, str, str]:
     return f"{rate:+d}%", f"{pitch:+d}Hz", f"{max(-40, min(30, vol)):+d}%"
 
 
+_GEMINI_DOWN_UNTIL = 0.0
+
+
 def _engine_order(engine: str) -> list[str]:
+    """기본은 edge-tts. Gemini TTS 는 명시적으로 요청했고 최근 실패가 없을 때만.
+
+    오리건 릴레이가 TTS 모델을 25초 안에 돌려주지 못하는 것을 /api/tts/diag 로 확인했습니다.
+    자동 모드에서 Gemini 를 먼저 부르면 매 요청이 25초씩 기다리게 되어, edge 를 먼저 씁니다.
+    """
     forced = (engine or os.environ.get("SH_TTS_ENGINE") or "auto").strip().lower()
     if forced in ("edge", "edge-tts"):
         return ["edge"]
     if forced == "gemini":
-        return ["gemini", "edge"]
-    return ["gemini", "edge"]
+        return ["edge"] if time.time() < _GEMINI_DOWN_UNTIL else ["gemini", "edge"]
+    return ["edge"]
 
 
 async def synth(text: str, voice: str = "", tone: str = "warm",
@@ -431,8 +437,11 @@ async def synth(text: str, voice: str = "", tone: str = "warm",
                     data, used = await _build(segs, v, tone or "warm", eng)
             except asyncio.TimeoutError:
                 data, used = None, ""
+                globals()["_GEMINI_DOWN_UNTIL"] = time.time() + 600
             if data:
                 break
+            if eng == "gemini":
+                globals()["_GEMINI_DOWN_UNTIL"] = time.time() + 600
         if not data:
             return None, "", len(segs)
         try:
@@ -548,6 +557,8 @@ def diag_gemini(text: str, voice: str = "", tone: str = "warm") -> dict:
     t0 = time.time()
     data = _gemini_one(text or "안녕하세요, 오늘 밤은 별이 참 많네요.", v, tone or "warm", timeout=25)
     ms = int((time.time() - t0) * 1000)
+    if not data:
+        globals()["_GEMINI_DOWN_UNTIL"] = time.time() + 600
     return {"ok": bool(data), "ms": ms, "bytes": len(data) if data else 0,
             "model": GEMINI_TTS_MODEL, "voice": v, "error": _LAST.get("gemini", ""),
             "key": bool((os.environ.get("GEMINI_API_KEY") or "").strip())}
