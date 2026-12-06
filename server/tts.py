@@ -456,22 +456,28 @@ async def synth(text: str, voice: str = "", tone: str = "warm",
 async def _build(segs: list[dict], voice: str, tone: str, engine: str) -> tuple[bytes | None, str]:
     """문장별로 합성해 쉼을 넣고, 마지막에 한 번만 마스터링한다."""
     items: list[tuple[bytes, int, bool]] = []   # (오디오, 뒤 쉼 ms, PCM 여부)
-    for i, seg in enumerate(segs):
-        text = seg["text"].strip()
-        if not text:
-            continue
-        if engine == "gemini":
-            raw = await asyncio.to_thread(_gemini_one, text, voice, tone)
+    usable = [(i, s) for i, s in enumerate(segs) if s["text"].strip()]
+    if engine == "gemini":
+        for i, seg in usable:
+            raw = await asyncio.to_thread(_gemini_one, seg["text"].strip(), voice, tone)
             if not raw:
                 return None, ""
             pcm = raw if raw[:2] not in (b"\xff\xfb", b"\xff\xf3") else _mp3_to_pcm(raw)
             if not pcm:
                 return None, ""
             items.append((_trim_pcm(pcm), seg["pause"], True))
-        else:
-            r, p, vol = _prosody(seg, tone, i)
-            mp3 = await asyncio.to_thread(_edge_one, text, voice, r, p, vol)
-            if not mp3:
+    else:
+        # 문장끼리 독립적이므로 동시에 합성한다(첫 소리까지 기다리는 시간을 1/3로).
+        sem = asyncio.Semaphore(4)
+
+        async def one(i, seg):
+            async with sem:
+                r, p, vol = _prosody(seg, tone, i)
+                return await asyncio.to_thread(_edge_one, seg["text"].strip(), voice, r, p, vol)
+
+        got = await asyncio.gather(*[one(i, s) for i, s in usable], return_exceptions=True)
+        for (i, seg), mp3 in zip(usable, got):
+            if isinstance(mp3, Exception) or not mp3:
                 return None, ""
             items.append((mp3, seg["pause"], False))
     if not items:
