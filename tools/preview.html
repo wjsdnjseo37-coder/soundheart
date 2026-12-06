@@ -11,7 +11,7 @@
   <div><div class="cap">390px · B</div><div class="frame"><iframe id="b"></iframe></div></div>
   <script>
     const q = new URLSearchParams(location.search);
-    const base = '../index.html#/';
+    const base = '../index.html?pv=' + (q.get('pv') || '1') + '#/';
     document.getElementById('a').src = base + (q.get('a') || 'home');
     document.getElementById('b').src = base + (q.get('b') || 'shorts');
   </script>
