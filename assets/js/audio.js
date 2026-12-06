@@ -292,7 +292,7 @@ window.SH_AUDIO = (() => {
     const data = new Uint8Array(analyser.fftSize);
     analyser.getByteTimeDomainData(data);
     ctx2d.clearRect(0, 0, w, h);
-    const mid = h * .58, amp = h * .34;
+    const mid = h * .56, amp = h * .42;
     const pts = [];
     const n = 96;
     for (let i = 0; i <= n; i++) {
@@ -319,14 +319,14 @@ window.SH_AUDIO = (() => {
     const fill = new Path2D(path);
     fill.lineTo(w, mid); fill.lineTo(0, mid); fill.closePath();
     const fg = ctx2d.createLinearGradient(0, mid - amp, 0, mid + amp);
-    fg.addColorStop(0, 'rgba(255,45,120,.16)');
+    fg.addColorStop(0, 'rgba(255,45,120,.26)');
     fg.addColorStop(1, 'rgba(139,92,246,.02)');
     ctx2d.fillStyle = fg;
     ctx2d.fill(fill);
     ctx2d.strokeStyle = grad;
-    ctx2d.lineWidth = 2 * dpr;
+    ctx2d.lineWidth = 2.4 * dpr;
     ctx2d.shadowColor = 'rgba(255,45,120,.55)';
-    ctx2d.shadowBlur = 10 * dpr;
+    ctx2d.shadowBlur = 14 * dpr;
     ctx2d.stroke(path);
     ctx2d.shadowBlur = 0;
     // faint second line
