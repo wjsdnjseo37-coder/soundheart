@@ -280,8 +280,8 @@ window.SH_AUDIO = (() => {
   }
   function speechAvailable() { return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window; }
 
-  // ---- 시각화 ----
-  function drawBars(canvas, analyser, colorA = '#ff2d78', colorB = '#8b5cf6') {
+  // ---- 시각화: 잔잔한 파형 ----
+  function drawWave(canvas, analyser, colorA = '#ff2d78', colorB = '#8b5cf6') {
     if (!canvas || !analyser) return;
     const ctx2d = canvas.getContext('2d');
     const dpr = window.devicePixelRatio || 1;
@@ -289,29 +289,55 @@ window.SH_AUDIO = (() => {
     const w = Math.max(1, Math.floor(rect.width * dpr));
     const h = Math.max(1, Math.floor(rect.height * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const data = new Uint8Array(analyser.frequencyBinCount);
-    analyser.getByteFrequencyData(data);
+    const data = new Uint8Array(analyser.fftSize);
+    analyser.getByteTimeDomainData(data);
     ctx2d.clearRect(0, 0, w, h);
-    const bars = 68;
-    const step = Math.floor(data.length / bars / 2);
-    const bw = w / bars;
-    const grad = ctx2d.createLinearGradient(0, h, 0, 0);
-    grad.addColorStop(0, colorA);
-    grad.addColorStop(1, colorB);
-    ctx2d.fillStyle = grad;
-    for (let i = 0; i < bars; i++) {
-      let sum = 0;
-      for (let k = 0; k < step; k++) sum += data[i * step + k] || 0;
-      const v = (sum / step) / 255;
-      const bh = Math.max(2 * dpr, Math.pow(v, 1.3) * h * .88);
-      const x = i * bw + bw * .3;
-      ctx2d.globalAlpha = .18 + v * .55;
-      const r = Math.min(bw * .40, 2.5 * dpr);
-      ctx2d.beginPath();
-      if (ctx2d.roundRect) ctx2d.roundRect(x, h - bh, bw * .40, bh, r);
-      else ctx2d.rect(x, h - bh, bw * .40, bh);
-      ctx2d.fill();
+    const mid = h * .58, amp = h * .34;
+    const pts = [];
+    const n = 96;
+    for (let i = 0; i <= n; i++) {
+      const idx = Math.floor(i / n * (data.length - 1));
+      const v = (data[idx] - 128) / 128;
+      const x = (i / n) * w;
+      const y = mid + v * amp;
+      pts.push([x, y]);
     }
+    // smooth
+    const path = new Path2D();
+    path.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const xc = (pts[i][0] + pts[i + 1][0]) / 2;
+      const yc = (pts[i][1] + pts[i + 1][1]) / 2;
+      path.quadraticCurveTo(pts[i][0], pts[i][1], xc, yc);
+    }
+    const grad = ctx2d.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0, 'rgba(255,45,120,0)');
+    grad.addColorStop(.2, colorA);
+    grad.addColorStop(.8, colorB);
+    grad.addColorStop(1, 'rgba(139,92,246,0)');
+    // soft mirror fill
+    const fill = new Path2D(path);
+    fill.lineTo(w, mid); fill.lineTo(0, mid); fill.closePath();
+    const fg = ctx2d.createLinearGradient(0, mid - amp, 0, mid + amp);
+    fg.addColorStop(0, 'rgba(255,45,120,.16)');
+    fg.addColorStop(1, 'rgba(139,92,246,.02)');
+    ctx2d.fillStyle = fg;
+    ctx2d.fill(fill);
+    ctx2d.strokeStyle = grad;
+    ctx2d.lineWidth = 2 * dpr;
+    ctx2d.shadowColor = 'rgba(255,45,120,.55)';
+    ctx2d.shadowBlur = 10 * dpr;
+    ctx2d.stroke(path);
+    ctx2d.shadowBlur = 0;
+    // faint second line
+    ctx2d.globalAlpha = .28;
+    ctx2d.strokeStyle = grad;
+    ctx2d.lineWidth = 1 * dpr;
+    ctx2d.save();
+    ctx2d.translate(0, mid * 2);
+    ctx2d.scale(1, -1);
+    ctx2d.stroke(path);
+    ctx2d.restore();
     ctx2d.globalAlpha = 1;
   }
 
@@ -333,7 +359,7 @@ window.SH_AUDIO = (() => {
   return {
     engine: new SoundEngine(),
     shortsEngine: new SoundEngine(),
-    speak, cancelSpeech, speechAvailable, drawBars, debug,
+    speak, cancelSpeech, speechAvailable, drawWave, drawBars: drawWave, debug,
     get hasKorean() { return !!koVoice; },
   };
 })();

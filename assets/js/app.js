@@ -938,7 +938,7 @@
       if (!this.viz) return;
       if (clear) { const c = this.viz.getContext('2d'); c && c.clearRect(0, 0, this.viz.width, this.viz.height); return; }
       const analyser = A.engine.analyser;
-      if (analyser) A.drawBars(this.viz, analyser, '#ff2d78', '#8b5cf6');
+      if (analyser) A.drawWave(this.viz, analyser, '#ff2d78', '#8b5cf6');
     }
     destroy() {
       this.pause();
@@ -1329,6 +1329,14 @@
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
 
     if (route === 'home') initHome();
+    if (route === 'search') {
+      const ms = $('#mobileSearch');
+      if (ms) {
+        ms.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') location.hash = `#/search?q=${encodeURIComponent(ms.value.trim())}`;
+        });
+      }
+    }
     if (route === 'new') {
       $('#newChips').addEventListener('click', (e) => {
         const b = e.target.closest('.chip'); if (!b) return;
