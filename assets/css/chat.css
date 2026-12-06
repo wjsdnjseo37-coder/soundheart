@@ -447,3 +447,13 @@
 /* 잠금 카드: 힌트는 본문에만 표시 (아트 위 문구는 아이콘만) */
 .col-veil span { display: none; }
 .col-veil { align-content: center; }
+
+/* 모바일 상세 히어로 높이 축소 (대화 시작 버튼이 첫 화면에 보이도록) */
+@media (max-width: 720px) {
+  .chd-art { aspect-ratio: 16 / 11; max-height: 250px; }
+  .chd-info { padding-top: 14px; }
+  .chd-top h1 { font-size: 22px; }
+  .room-top { gap: 6px; }
+  .rt-col { min-width: 58px; }
+  .rt-name span { max-width: 92px; }
+}
