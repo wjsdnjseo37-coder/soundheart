@@ -203,7 +203,7 @@
       ${D.BANNERS.map((b, i) => {
         const c = charById(b.c);
         return `<a class="ch-slide ${i === 0 ? 'on' : ''}" href="#/char/${c.id}" data-slide="${i}">
-          <img src="${cardArtOf(c, 2)}${APP().ASSET_V}" alt="${esc(c.name)}" loading="${i ? 'lazy' : 'eager'}">
+          <img src="${portraitOf(c)}${APP().ASSET_V}" alt="${esc(c.name)}" loading="${i ? 'lazy' : 'eager'}">
           <div class="ch-slide-shade"></div>
           <div class="ch-slide-copy">
             <span class="ch-kicker">${esc(b.kicker)}</span>
