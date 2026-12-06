@@ -173,7 +173,7 @@
     if (state.loggedIn) {
       loginBtn.classList.add('hide');
       avatarBtn.classList.remove('hide');
-      $('#avatarImg').src = `assets/avatars/${state.avatar}.svg`;
+      $('#avatarImg').src = `assets/avatars/${state.avatar}.svg${ASSET_V}`;
     } else {
       loginBtn.classList.remove('hide');
       avatarBtn.classList.add('hide');
