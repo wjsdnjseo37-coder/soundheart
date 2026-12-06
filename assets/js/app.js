@@ -1,7 +1,7 @@
 /* 사운드하트 — 앱 라우터 · 화면 · 플레이어 */
 (() => {
   'use strict';
-  const ASSET_V = '?v=10';
+  const ASSET_V = '?v=11';
   const D = window.SH_DATA;
   const A = window.SH_AUDIO;
   const $ = (s, r = document) => r.querySelector(s);
@@ -49,6 +49,7 @@
     list: '<path d="M4 6h16M4 12h16M4 18h10"/>',
     coin: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 10h4a1.8 1.8 0 0 1 0 3.6h-3.2a1.8 1.8 0 0 0 0 3.6h4"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
+    chat: '<path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-4 3v-5.2A7.5 7.5 0 0 1 11.5 4h2A7.5 7.5 0 0 1 21 11.5z"/><path d="M9 10h6M9 13h4"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   };
   const icon = (n, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
@@ -59,6 +60,10 @@
     loggedIn: false, name: '게스트', avatar: 'byeolbam', coins: 0,
     likes: [], follows: [], unlocks: {}, reviews: {}, shortsLikes: [],
     attendance: { last: null, streak: 0, days: [] },
+    chat: {
+      fav: [], affinity: {}, unlocked: {}, sessions: {}, active: {}, custom: [], comments: {},
+      commentLikes: {}, settings: { chips: true, auto: false, voice: false, tone: 'warm' },
+    },
   };
   let state = loadState();
   function loadState() {
@@ -105,6 +110,7 @@
       { id: 'top100', label: 'TOP100', icon: 'top', href: '#/top100' },
       { id: 'genres', label: '장르', icon: 'genre', href: '#/genres' },
       { id: 'shorts', label: '쇼츠', icon: 'shorts', href: '#/shorts', pill: 'NEW', pillClass: 'mint' },
+      { id: 'chat', label: '채팅', icon: 'chat', href: '#/chat', pill: 'AI', pillClass: '' },
       { id: 'creators', label: '크리에이터', icon: 'creators', href: '#/creators' },
     ]},
     { label: '나의 활동', items: [
@@ -182,7 +188,7 @@
   function setActiveNav(r) {
     currentRoute = r;
     $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === r));
-    const map = { home: 'home', shorts: 'shorts', top100: 'top100', search: 'search', my: 'my', login: 'my' };
+    const map = { home: 'home', shorts: 'shorts', chat: 'chat', char: 'chat', chatroom: 'chat', collection: 'chat', top100: 'top100', search: 'search', my: 'my', login: 'my' };
     const tab = map[r] || '';
     $$('.bn-item').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   }
@@ -294,6 +300,8 @@
         ${sectionHead('오디오툰 Shorts', '#/shorts', '<span class="count">짧게 듣기</span>')}
         <div class="shorts-rail">${D.SHORTS.map(shortCardHTML).join('')}</div>
       </section>
+
+      ${window.SH_CHAT ? window.SH_CHAT.homeSection() : ''}
 
       <section class="section">
         <div class="section-head">
@@ -737,6 +745,7 @@
             <div class="tag-row">
               ${w.tags.map((t) => `<a class="tag" href="#/search?q=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}
             </div>
+            ${window.SH_CHAT ? window.SH_CHAT.workButton(w) : ''}
           </div>
 
           <div class="panel">
@@ -1299,6 +1308,7 @@
   function render() {
     const { route, param, params } = parseHash();
     clearInterval(heroTimer); heroTimer = null;
+    if (window.SH_CHAT) window.SH_CHAT.destroy();
     if (activePlayer) { activePlayer.destroy(); activePlayer = null; }
     if (smState && route !== 'shorts') closeShorts();
     A.engine.stop(.2); A.cancelSpeech();
@@ -1313,6 +1323,10 @@
       case 'genres': html = viewGenres(); navKey = 'genres'; break;
       case 'genre': html = viewGenre(param); navKey = 'genres'; break;
       case 'shorts': html = viewShorts(); break;
+      case 'chat': html = window.SH_CHAT ? window.SH_CHAT.viewLobby(params) : viewNotFound(); navKey = 'chat'; break;
+      case 'char': html = window.SH_CHAT ? window.SH_CHAT.viewDetail(param) : viewNotFound(); navKey = 'chat'; break;
+      case 'chatroom': html = window.SH_CHAT ? window.SH_CHAT.viewRoom(param) : viewNotFound(); navKey = 'chat'; break;
+      case 'collection': html = window.SH_CHAT ? window.SH_CHAT.viewCollection() : viewNotFound(); navKey = 'chat'; break;
       case 'creators': html = viewCreators(); break;
       case 'creator': html = viewCreator(param); navKey = 'creators'; break;
       case 'attendance': html = viewAttendance(); break;
@@ -1339,6 +1353,10 @@
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
 
     if (route === 'home') initHome();
+    if (route === 'chat' && window.SH_CHAT) window.SH_CHAT.initLobby();
+    if (route === 'char' && window.SH_CHAT) window.SH_CHAT.initDetail(param);
+    if (route === 'chatroom' && window.SH_CHAT) window.SH_CHAT.initRoom(param);
+    if (route === 'collection' && window.SH_CHAT) window.SH_CHAT.initCollection();
     if (route === 'search') {
       const ms = $('#mobileSearch');
       if (ms) {
@@ -1499,6 +1517,14 @@
   function closeSearchDrop() { $('#searchDrop').classList.remove('open'); }
 
   // ---------------- boot ----------------
+  // 다른 모듈(채팅 등)에서 쓰는 공용 API
+  window.SH_APP = {
+    get state() { return state; },
+    save, refreshHeader, render, toast, openModal, closeModal,
+    esc, icon, fmtNum, fmtTime, footer: footerHTML, ASSET_V,
+    workById: (id) => D.byId(id),
+    go: (hash) => { location.hash = hash; },
+  };
   renderNav();
   refreshHeader();
   initGlobal();
