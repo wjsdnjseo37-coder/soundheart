@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0f12">
+<title>사운드하트 — ASMR 오디오툰 · 보이스 드라마</title>
+<meta name="description" content="잠들기 전 10분, 목소리로 쉬어가는 전연령 ASMR·오디오툰·보이스 드라마 플랫폼 사운드하트.">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <button class="icon-btn menu-btn" id="menuBtn" aria-label="메뉴 열기">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  </button>
+  <a class="brand" href="#/home" aria-label="사운드하트 홈">
+    <svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5c93"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
+      <path d="M20 34s-12.5-7.6-12.5-16.2C7.5 12.6 11 9.5 15 9.5c2.2 0 4 1.1 5 2.7 1-1.6 2.8-2.7 5-2.7 4 0 7.5 3.1 7.5 8.3C32.5 26.4 20 34 20 34z" fill="url(#lg1)"/>
+      <path d="M9 17.5v-2.2a11 11 0 0 1 22 0v2.2" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none" opacity=".92"/>
+      <rect x="6.6" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff" opacity=".92"/>
+      <rect x="28.8" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff" opacity=".92"/>
+    </svg>
+    <span class="brand-name">사운드<b>하트</b></span>
+    <span class="brand-tag">전연령</span>
+  </a>
+  <div class="topbar-search">
+    <div class="search-box">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/></svg>
+      <input id="searchInput" type="search" placeholder="작품, 채널, 태그 검색..." autocomplete="off" aria-label="검색">
+      <kbd>/</kbd>
+    </div>
+    <div class="search-drop" id="searchDrop"></div>
+  </div>
+  <div class="topbar-actions">
+    <a class="coin-badge" id="coinBadge" href="#/attendance" title="보유 코인">
+      <span class="coin-dot"></span><span id="coinText">0 코인</span>
+    </a>
+    <a class="btn-login" id="loginBtn" href="#/login">로그인</a>
+    <a class="avatar-btn hide" id="avatarBtn" href="#/my" aria-label="마이페이지"><img id="avatarImg" src="assets/avatars/byeolbam.svg" alt=""></a>
+  </div>
+</header>
+
+<aside class="sidebar" id="sidebar" aria-label="주 메뉴"></aside>
+
+<main class="main">
+  <div class="page" id="view"></div>
+</main>
+
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<aside class="drawer" id="drawer" aria-label="모바일 메뉴"></aside>
+
+<nav class="bottom-nav" id="bottomNav" aria-label="빠른 메뉴">
+  <a class="bn-item" href="#/home" data-tab="home">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/></svg>
+    <span>홈</span>
+  </a>
+  <a class="bn-item" href="#/shorts" data-tab="shorts">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M10 9.5 15 12l-5 2.5z"/></svg>
+    <span>쇼츠</span>
+  </a>
+  <a class="bn-item" href="#/top100" data-tab="top100">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17 9 11l4 3.5L20 6"/><path d="M15 6h5v5"/></svg>
+    <span>TOP100</span>
+  </a>
+  <a class="bn-item" href="#/search" data-tab="search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/></svg>
+    <span>검색</span>
+  </a>
+  <a class="bn-item" href="#/my" data-tab="my">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-3.8 4-5.6 7.5-5.6s6.3 1.8 7.5 5.6"/></svg>
+    <span>마이</span>
+  </a>
+</nav>
+
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+</div>
+<div class="modal-backdrop" id="shortsBackdrop">
+  <div class="modal shorts-modal" id="shortsModal" role="dialog" aria-modal="true"></div>
+</div>
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script src="assets/js/data.js"></script>
+<script src="assets/js/audio.js"></script>
+<script src="assets/js/app.js"></script>
+</body>
+</html>

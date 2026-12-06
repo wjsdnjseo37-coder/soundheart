@@ -1,0 +1,324 @@
+/* 사운드하트 — Web Audio 앰비언트 엔진 + 한국어 낭독(TTS) + 시각화 */
+window.SH_AUDIO = (() => {
+  'use strict';
+
+  function makeNoiseBuffer(ctx, seconds, color) {
+    const len = Math.floor(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, last = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      if (color === 'pink') {
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+        b6 = white * 0.115926;
+      } else if (color === 'brown') {
+        last = (last + 0.02 * white) / 1.02;
+        d[i] = last * 3.2;
+      } else {
+        d[i] = white * 0.6;
+      }
+    }
+    return buf;
+  }
+
+  class SoundEngine {
+    constructor() {
+      this.ctx = null; this.master = null; this.analyser = null;
+      this.nodes = []; this.timers = []; this.scene = null; this.volume = 0.9; this.muted = false;
+    }
+    ensure() {
+      if (this.ctx) return this.ctx;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0;
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 512;
+      this.analyser.smoothingTimeConstant = 0.85;
+      this.master.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
+      return this.ctx;
+    }
+    _buf(color, seconds = 4) {
+      if (!this._cache) this._cache = {};
+      if (!this._cache[color]) this._cache[color] = makeNoiseBuffer(this.ctx, seconds, color);
+      return this._cache[color];
+    }
+    _noise(color, gainVal, filterType, freq, q = 1) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this._buf(color);
+      src.loop = true;
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = filterType; flt.frequency.value = freq; flt.Q.value = q;
+      const g = this.ctx.createGain();
+      g.gain.value = gainVal;
+      src.connect(flt); flt.connect(g); g.connect(this.master);
+      src.start();
+      this.nodes.push(src, flt, g);
+      return { src, flt, g };
+    }
+    _osc(type, freq, gainVal, detune = 0) {
+      const o = this.ctx.createOscillator();
+      o.type = type; o.frequency.value = freq; o.detune.value = detune;
+      const g = this.ctx.createGain(); g.gain.value = gainVal;
+      o.connect(g); g.connect(this.master); o.start();
+      this.nodes.push(o, g);
+      return { o, g };
+    }
+    _lfo(freq, depth, target, base) {
+      const l = this.ctx.createOscillator();
+      l.frequency.value = freq;
+      const g = this.ctx.createGain();
+      g.gain.value = depth;
+      l.connect(g); g.connect(target);
+      if (base !== undefined) target.value = base;
+      l.start();
+      this.nodes.push(l, g);
+      return l;
+    }
+    _later(fn, minMs, maxMs) {
+      const loop = () => {
+        const t = setTimeout(() => { try { fn(); } catch (e) {} loop(); }, minMs + Math.random() * (maxMs - minMs));
+        this.timers.push(t);
+      };
+      loop();
+    }
+
+    build(scene) {
+      const c = this.ctx;
+      switch (scene) {
+        case 'rain': {
+          this._noise('white', .26, 'lowpass', 2100, .7);
+          this._noise('white', .07, 'highpass', 4200, .5);
+          this._noise('pink', .1, 'bandpass', 900, .6);
+          // 바람이 지나가는 듯한 아주 느린 변화
+          this._lfo(.06, .05, this.nodes[this.nodes.length - 1].gain, .1);
+          break;
+        }
+        case 'cafe': {
+          this._noise('brown', .3, 'lowpass', 520, .8);
+          this._osc('sine', 174, .012);
+          this._osc('sine', 261.6, .008, 4);
+          const b = this._noise('pink', .06, 'bandpass', 1200, 1.4);
+          this._lfo(.18, .035, b.g.gain, .06);
+          break;
+        }
+        case 'fire': {
+          this._noise('brown', .34, 'lowpass', 700, .7);
+          const cr = this._noise('white', .001, 'bandpass', 1800, 4);
+          this._later(() => {
+            const t = c.currentTime;
+            cr.g.gain.cancelScheduledValues(t);
+            cr.g.gain.setValueAtTime(0.0001, t);
+            cr.g.gain.exponentialRampToValueAtTime(.05 + Math.random() * .09, t + .01);
+            cr.g.gain.exponentialRampToValueAtTime(.0001, t + .07 + Math.random() * .1);
+          }, 260, 1400);
+          this._osc('sine', 62, .015);
+          break;
+        }
+        case 'forest': {
+          this._noise('pink', .2, 'lowpass', 900, .6);
+          this._noise('pink', .06, 'bandpass', 2400, .8);
+          this._later(() => {
+            const t = c.currentTime;
+            const o = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            o.type = 'sine';
+            const base = 1900 + Math.random() * 1400;
+            o.frequency.setValueAtTime(base, t);
+            o.frequency.exponentialRampToValueAtTime(base * 1.5, t + .09);
+            o.frequency.exponentialRampToValueAtTime(base * .85, t + .22);
+            g.gain.setValueAtTime(.0001, t);
+            g.gain.exponentialRampToValueAtTime(.05, t + .02);
+            g.gain.exponentialRampToValueAtTime(.0001, t + .3);
+            o.connect(g); g.connect(this.master);
+            o.start(t); o.stop(t + .35);
+          }, 1400, 5200);
+          break;
+        }
+        case 'ocean': {
+          const w = this._noise('pink', .3, 'lowpass', 680, .5);
+          this._lfo(.08, .16, w.g.gain, .28);
+          this._noise('white', .04, 'highpass', 3000, .6);
+          break;
+        }
+        case 'night': {
+          this._noise('pink', .08, 'lowpass', 700, .5);
+          this._osc('sine', 110, .02);
+          this._osc('sine', 164.8, .014, -3);
+          this._osc('sine', 220, .01, 5);
+          this._lfo(.03, .008, this.nodes[this.nodes.length - 1].gain, .01);
+          break;
+        }
+        case 'library': {
+          this._noise('brown', .12, 'lowpass', 420, .7);
+          this._osc('sine', 130.8, .008);
+          const pg = this._noise('white', .001, 'bandpass', 1500, 3);
+          this._later(() => {
+            const t = c.currentTime;
+            pg.g.gain.cancelScheduledValues(t);
+            pg.g.gain.setValueAtTime(.0001, t);
+            pg.g.gain.exponentialRampToValueAtTime(.045, t + .02);
+            pg.g.gain.exponentialRampToValueAtTime(.0001, t + .18);
+          }, 4200, 9000);
+          break;
+        }
+        case 'snow': {
+          const n = this._noise('white', .2, 'lowpass', 1100, .6);
+          this._lfo(.05, .1, n.g.gain, .2);
+          this._noise('pink', .05, 'highpass', 2600, .5);
+          break;
+        }
+        case 'city': {
+          this._noise('brown', .22, 'lowpass', 480, .6);
+          this._noise('white', .04, 'bandpass', 1600, 1.2);
+          this._osc('sine', 98, .01);
+          break;
+        }
+        case 'aurora':
+        default: {
+          this._noise('pink', .14, 'lowpass', 800, .5);
+          this._osc('sine', 146.8, .016);
+          this._osc('sine', 220, .01, 6);
+          this._osc('sine', 293.7, .006, -4);
+          break;
+        }
+      }
+    }
+
+    async start(scene) {
+      const ctx = this.ensure();
+      if (!ctx) return false;
+      if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
+      this.clearNodes();
+      this.scene = scene || 'aurora';
+      this.build(this.scene);
+      const t = ctx.currentTime;
+      this.master.gain.cancelScheduledValues(t);
+      this.master.gain.setValueAtTime(Math.max(.0001, this.master.gain.value), t);
+      this.master.gain.linearRampToValueAtTime(this.muted ? 0 : this.volume, t + 1.1);
+      return true;
+    }
+    clearNodes() {
+      this.timers.forEach((t) => clearTimeout(t));
+      this.timers = [];
+      this.nodes.forEach((n) => {
+        try { if (n.stop) n.stop(0); } catch (e) {}
+        try { n.disconnect(); } catch (e) {}
+      });
+      this.nodes = [];
+    }
+    stop(fade = .5) {
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime;
+      try {
+        this.master.gain.cancelScheduledValues(t);
+        this.master.gain.setValueAtTime(this.master.gain.value, t);
+        this.master.gain.linearRampToValueAtTime(0, t + fade);
+      } catch (e) {}
+      const old = this.nodes, oldTimers = this.timers;
+      this.nodes = []; this.timers = [];
+      setTimeout(() => {
+        oldTimers.forEach((x) => clearTimeout(x));
+        old.forEach((n) => { try { if (n.stop) n.stop(0); } catch (e) {} try { n.disconnect(); } catch (e) {} });
+      }, fade * 1000 + 80);
+    }
+    setMuted(m) {
+      this.muted = m;
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(t);
+      this.master.gain.linearRampToValueAtTime(m ? 0 : this.volume, t + .2);
+    }
+    level() {
+      if (!this.analyser) return null;
+      const arr = new Uint8Array(this.analyser.frequencyBinCount);
+      this.analyser.getByteFrequencyData(arr);
+      return arr;
+    }
+  }
+
+  // ---- 한국어 낭독 ----
+  let koVoice = null;
+  function pickVoice() {
+    if (!('speechSynthesis' in window)) return;
+    const vs = speechSynthesis.getVoices() || [];
+    koVoice = vs.find((v) => /ko[-_]KR/i.test(v.lang) && /female|여성|Yuna|Heami/i.test(v.name)) ||
+      vs.find((v) => /ko[-_]/i.test(v.lang)) || null;
+  }
+  if ('speechSynthesis' in window) {
+    pickVoice();
+    speechSynthesis.addEventListener('voiceschanged', pickVoice);
+  }
+  let speakTimer = null;
+  function speak(text, rate = 1) {
+    if (!('speechSynthesis' in window) || !text) return false;
+    try {
+      speechSynthesis.cancel();
+      clearTimeout(speakTimer);
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'ko-KR';
+      if (koVoice) u.voice = koVoice;
+      u.rate = Math.min(1.6, Math.max(.5, .94 * rate));
+      u.pitch = 1.0;
+      u.volume = 1;
+      speakTimer = setTimeout(() => { try { speechSynthesis.speak(u); } catch (e) {} }, 60);
+      return true;
+    } catch (e) { return false; }
+  }
+  function cancelSpeech() {
+    clearTimeout(speakTimer);
+    if ('speechSynthesis' in window) { try { speechSynthesis.cancel(); } catch (e) {} }
+  }
+  function speechAvailable() { return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window; }
+
+  // ---- 시각화 ----
+  function drawBars(canvas, analyser, colorA = '#ff2d78', colorB = '#8b5cf6') {
+    if (!canvas || !analyser) return;
+    const ctx2d = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(1, Math.floor(rect.width * dpr));
+    const h = Math.max(1, Math.floor(rect.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(data);
+    ctx2d.clearRect(0, 0, w, h);
+    const bars = 56;
+    const step = Math.floor(data.length / bars / 2);
+    const bw = w / bars;
+    const grad = ctx2d.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0, colorA);
+    grad.addColorStop(1, colorB);
+    ctx2d.fillStyle = grad;
+    for (let i = 0; i < bars; i++) {
+      let sum = 0;
+      for (let k = 0; k < step; k++) sum += data[i * step + k] || 0;
+      const v = (sum / step) / 255;
+      const bh = Math.max(2 * dpr, Math.pow(v, 1.25) * h * .95);
+      const x = i * bw + bw * .22;
+      ctx2d.globalAlpha = .25 + v * .65;
+      const r = Math.min(bw * .56, 3 * dpr);
+      ctx2d.beginPath();
+      if (ctx2d.roundRect) ctx2d.roundRect(x, h - bh, bw * .56, bh, r);
+      else ctx2d.rect(x, h - bh, bw * .56, bh);
+      ctx2d.fill();
+    }
+    ctx2d.globalAlpha = 1;
+  }
+
+  return {
+    engine: new SoundEngine(),
+    shortsEngine: new SoundEngine(),
+    speak, cancelSpeech, speechAvailable, drawBars,
+    get hasKorean() { return !!koVoice; },
+  };
+})();

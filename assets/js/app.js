@@ -1,0 +1,1488 @@
+/* 사운드하트 — 앱 라우터 · 화면 · 플레이어 */
+(() => {
+  'use strict';
+  const D = window.SH_DATA;
+  const A = window.SH_AUDIO;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtNum = (n) => Number(n || 0).toLocaleString('ko-KR');
+  const fmtViews = (n) => (n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, '') + '만' : fmtNum(n));
+  const fmtTime = (s) => {
+    s = Math.max(0, Math.round(s));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+  };
+  const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  // ---------------- icons ----------------
+  const IC = {
+    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/>',
+    review: '<path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6.5A8 8 0 0 1 11 4h2a8 8 0 0 1 8 8z"/><path d="M8.5 10h7M8.5 13.5h4.5"/>',
+    series: '<rect x="3" y="4" width="18" height="6" rx="1.6"/><rect x="3" y="14" width="18" height="6" rx="1.6"/><path d="M7 7h.01M7 17h.01"/>',
+    new: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+    top: '<path d="M4 17 9 11l4 3.5L20 6"/><path d="M15 6h5v5"/>',
+    genre: '<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>',
+    shorts: '<rect x="4" y="3" width="16" height="18" rx="4"/><path d="M10 9.5 15 12l-5 2.5z"/>',
+    creators: '<path d="M12 3 4.5 7.5v9L12 21l7.5-4.5v-9z"/><path d="M12 12l7.5-4.5M12 12v9M12 12 4.5 7.5"/>',
+    attendance: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
+    notice: '<path d="M4 9v6h3l5 4V5L7 9z"/><path d="M16 8.5a5 5 0 0 1 0 7"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.7 2.4c-.8.4-1.2 1-1.2 1.8v.3"/><path d="M12 17.2h.01"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
+    moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/>',
+    user: '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-3.8 4-5.6 7.5-5.6s6.3 1.8 7.5 5.6"/>',
+    heart: '<path d="M12 20s-7-4.3-7-9.1A4 4 0 0 1 12 8a4 4 0 0 1 7 2.9C19 15.7 12 20 12 20z"/>',
+    share: '<circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.4 10.8 15.6 6.4M8.4 13.2l7.2 4.4"/>',
+    play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
+    pause: '<path d="M9 5v14M15 5v14" stroke-width="3"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.4"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+    volume: '<path d="M4 9.5v5h3l4 3.5v-12L7 9.5z"/><path d="M15 9a4.5 4.5 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/>',
+    mute: '<path d="M4 9.5v5h3l4 3.5v-12L7 9.5z"/><path d="m15 9.5 4 5M19 9.5l-4 5"/>',
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    next: '<path d="M9 5l7 7-7 7"/>',
+    menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+    list: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+    coin: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 10h4a1.8 1.8 0 0 1 0 3.6h-3.2a1.8 1.8 0 0 0 0 3.6h4"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  };
+  const icon = (n, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
+
+  // ---------------- state ----------------
+  const SKEY = 'soundheart.state.v1';
+  const DEFAULT_STATE = {
+    loggedIn: false, name: '게스트', avatar: 'byeolbam', coins: 0,
+    likes: [], follows: [], unlocks: {}, reviews: {}, shortsLikes: [],
+    attendance: { last: null, streak: 0, days: [] },
+  };
+  let state = loadState();
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(SKEY);
+      if (!raw) return JSON.parse(JSON.stringify(DEFAULT_STATE));
+      const s = JSON.parse(raw);
+      return Object.assign(JSON.parse(JSON.stringify(DEFAULT_STATE)), s, {
+        attendance: Object.assign({ last: null, streak: 0, days: [] }, s.attendance || {}),
+      });
+    } catch (e) { return JSON.parse(JSON.stringify(DEFAULT_STATE)); }
+  }
+  function save() { try { localStorage.setItem(SKEY, JSON.stringify(state)); } catch (e) {} }
+  const THEME_KEY = 'soundheart.theme';
+  function applyTheme(t) {
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'light' ? '#f4f4f8' : '#0f0f12');
+  }
+  applyTheme(localStorage.getItem(THEME_KEY) || 'dark');
+  const toggleTheme = () => {
+    const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    applyTheme(t);
+    renderNav();
+    toast(t === 'dark' ? '다크 모드로 전환했어요' : '라이트 모드로 전환했어요');
+  };
+
+  function toast(msg) {
+    const wrap = $('#toastWrap');
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    wrap.appendChild(el);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, 2300);
+  }
+
+  // ---------------- nav ----------------
+  const NAV = [
+    { label: '둘러보기', items: [
+      { id: 'home', label: '홈', icon: 'home', href: '#/home' },
+      { id: 'series', label: '시리즈', icon: 'series', href: '#/series' },
+      { id: 'new', label: '신작', icon: 'new', href: '#/new' },
+      { id: 'top100', label: 'TOP100', icon: 'top', href: '#/top100' },
+      { id: 'genres', label: '장르', icon: 'genre', href: '#/genres' },
+      { id: 'shorts', label: '쇼츠', icon: 'shorts', href: '#/shorts', pill: 'NEW', pillClass: 'mint' },
+      { id: 'creators', label: '크리에이터', icon: 'creators', href: '#/creators' },
+    ]},
+    { label: '나의 활동', items: [
+      { id: 'attendance', label: '출석체크', icon: 'attendance', href: '#/attendance', pill: '+30', pillClass: '' },
+      { id: 'my', label: '내 서재', icon: 'user', href: '#/my' },
+    ]},
+    { label: '소식', items: [
+      { id: 'notices', label: '공지사항', icon: 'notice', href: '#/notices' },
+      { id: 'help', label: '고객센터', icon: 'help', href: '#/help' },
+    ]},
+  ];
+  let currentRoute = 'home';
+  function renderNav() {
+    const theme = document.documentElement.getAttribute('data-theme');
+    const itemsHtml = (mobile) => NAV.map((g) => `
+      <div class="side-group">
+        <div class="side-label">${g.label}</div>
+        ${g.items.map((it) => `
+          <a class="nav-item ${currentRoute === it.id ? 'active' : ''}" href="${it.href}" data-nav="${it.id}">
+            ${icon(it.icon, 18)}<span>${it.label}</span>
+            ${it.pill ? `<span class="pill ${it.pillClass || ''}">${it.pill}</span>` : ''}
+          </a>`).join('')}
+      </div>`).join('');
+    const bottom = `
+      <div class="side-bottom">
+        <button class="theme-row" id="themeToggle" type="button">
+          <span style="display:flex;align-items:center;gap:9px">${icon(theme === 'dark' ? 'sun' : 'moon', 18)} ${theme === 'dark' ? '라이트모드' : '다크모드'}</span>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
+        <div class="side-cta">
+          ${state.loggedIn
+            ? `<button class="btn-main" type="button" onclick="location.hash='#/attendance'">출석하고 30코인 받기</button>`
+            : `<a class="btn-main" href="#/login" style="display:grid;place-items:center">로그인</a>`}
+          <button class="btn-ghost" type="button" data-act="login-switch">${state.loggedIn ? '계정 전환' : '무료로 시작하기'}</button>
+        </div>
+      </div>`;
+    $('#sidebar').innerHTML = itemsHtml() + bottom;
+    $('#drawer').innerHTML = `
+      <div class="drawer-head">
+        <a class="brand" href="#/home" style="width:auto">
+          <span class="brand-name" style="font-size:17px">사운드<b>하트</b></span>
+          <span class="brand-tag">전연령</span>
+        </a>
+        <button class="drawer-close" id="drawerCloseBtn" aria-label="메뉴 닫기">${icon('close', 20)}</button>
+      </div>` + itemsHtml(true) + bottom;
+    $$('.nav-item').forEach((a) => a.addEventListener('click', () => closeDrawer()));
+    $$('#sidebar #themeToggle, #drawer #themeToggle').forEach((b) => b.addEventListener('click', toggleTheme));
+    $$('[data-act="login-switch"]').forEach((b) => b.addEventListener('click', () => {
+      closeDrawer();
+      location.hash = state.loggedIn ? '#/login?switch=1' : '#/login';
+    }));
+    const dc = $('#drawerCloseBtn'); if (dc) dc.addEventListener('click', closeDrawer);
+  }
+  function openDrawer() { $('#drawer').classList.add('open'); $('#drawerBackdrop').classList.add('open'); document.body.style.overflow = 'hidden'; }
+  function closeDrawer() { $('#drawer').classList.remove('open'); $('#drawerBackdrop').classList.remove('open'); document.body.style.overflow = ''; }
+
+  function refreshHeader() {
+    $('#coinText').textContent = fmtNum(state.coins) + ' 코인';
+    const loginBtn = $('#loginBtn'), avatarBtn = $('#avatarBtn');
+    if (state.loggedIn) {
+      loginBtn.classList.add('hide');
+      avatarBtn.classList.remove('hide');
+      $('#avatarImg').src = `assets/avatars/${state.avatar}.svg`;
+    } else {
+      loginBtn.classList.remove('hide');
+      avatarBtn.classList.add('hide');
+    }
+  }
+  function setActiveNav(r) {
+    currentRoute = r;
+    $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === r));
+    const map = { home: 'home', shorts: 'shorts', top100: 'top100', search: 'search', my: 'my', login: 'my' };
+    const tab = map[r] || '';
+    $$('.bn-item').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  }
+
+  // ---------------- cards ----------------
+  function badge(w) {
+    if (w.price === 0) return '<span class="badge free">FREE</span>';
+    return `<span class="badge coin">${icon('coin', 10)} ${w.price}코인</span>`;
+  }
+  function cardHTML(w) {
+    const c = D.creatorById(w.creator);
+    return `<a class="card" href="#/play/${w.id}">
+      <div class="card-thumb">
+        <img src="assets/covers/${w.cover}.svg" alt="${esc(w.title)} 표지" loading="lazy">
+        ${badge(w)}
+        ${w.badge ? `<span class="badge new">${w.badge}</span>` : ''}
+        <span class="dur-chip">${fmtTime(w.dur)}</span>
+        <span class="card-play">${icon('play', 18)}</span>
+      </div>
+      <div class="card-title">${esc(w.title)}</div>
+      <div class="card-creator">${esc(c ? c.name : '')}</div>
+      <div class="card-meta">
+        <span>조회 ${fmtViews(w.views)}</span><span class="sep">·</span>
+        <span class="heart">${icon('heart', 11)} ${fmtNum(w.likes + (state.likes.includes(w.id) ? 1 : 0))}</span>
+      </div>
+    </a>`;
+  }
+  function shortCardHTML(s) {
+    return `<a class="short-card" href="#/shorts" data-short="${s.id}">
+      <img src="assets/shorts/${s.art}.svg" alt="${esc(s.title)}" loading="lazy">
+      <div class="sc-shade"></div>
+      <span class="sc-play">${icon('play', 12)}</span>
+      <div class="sc-copy">
+        <div class="sc-title">${esc(s.title)}</div>
+        <div class="sc-meta">조회 ${fmtViews(s.views)}</div>
+      </div>
+      <span class="sc-dur">0:${String(s.dur).padStart(2, '0')}</span>
+    </a>`;
+  }
+  function creatorCell(c) {
+    const on = state.follows.includes(c.id);
+    return `<div class="creator-cell">
+      <a class="creator-avatar" href="#/creator/${c.id}" aria-label="${esc(c.name)} 채널">
+        <img src="assets/avatars/${c.avatar}.svg" alt="${esc(c.name)}" loading="lazy">
+      </a>
+      <button class="follow-mini ${on ? 'on' : ''}" data-follow="${c.id}" aria-label="${esc(c.name)} 팔로우" title="${on ? '팔로우 취소' : '팔로우'}">
+        ${icon(on ? 'check' : 'plus', 12)}
+      </button>
+      <a class="creator-name" href="#/creator/${c.id}">${esc(c.name)}</a>
+      <div class="creator-fans">팔로워 ${fmtNum(c.followers + (on ? 1 : 0))}명</div>
+    </div>`;
+  }
+
+  // ---------------- views ----------------
+  let heroTimer = null, activePlayer = null, shortsTimer = null, carouselOpen = null;
+
+  function heroHTML() {
+    return `<section class="hero">
+      <div class="hero-main" id="heroMain">
+        ${D.HERO.map((h, i) => `<div class="slide ${i === 0 ? 'on' : ''}" data-slide="${i}">
+          <img src="assets/banners/${h.art}.svg" alt="${esc(h.title)}">
+          <div class="hero-shade"></div>
+          <div class="hero-copy">
+            <span class="hero-eyebrow">${esc(h.eyebrow)}</span>
+            <h2 class="hero-title">${esc(h.title)}</h2>
+            <p class="hero-desc">${esc(h.desc)}</p>
+            <a class="hero-cta" href="#/play/${h.work}">${icon('play', 13)} 지금 듣기</a>
+          </div>
+        </div>`).join('')}
+        <button class="hero-nav prev" id="heroPrev" aria-label="이전 배너">${icon('back', 18)}</button>
+        <button class="hero-nav next" id="heroNext" aria-label="다음 배너">${icon('next', 18)}</button>
+        <div class="hero-dots" id="heroDots">${D.HERO.map((_, i) => `<button data-dot="${i}" class="${i === 0 ? 'on' : ''}" aria-label="배너 ${i + 1}"></button>`).join('')}</div>
+      </div>
+      <div class="hero-side">
+        ${D.SUB_BANNERS.map((b) => `<a class="hero-sub" href="${b.href}">
+          <img src="assets/banners/${b.art}.svg" alt="${esc(b.title)}">
+          <div class="hs-shade"></div>
+          <span class="hs-live">이벤트</span>
+          <div class="hs-copy">
+            <div class="hs-kicker">사운드하트</div>
+            <div class="hs-title">${esc(b.title)}</div>
+            <div class="hs-desc">${esc(b.desc)}</div>
+          </div>
+        </a>`).join('')}
+      </div>
+    </section>`;
+  }
+
+  function sectionHead(title, href, extra = '') {
+    return `<div class="section-head">
+      <div>
+        <h2 class="section-title"><span class="dot"></span>${title}${extra}</h2>
+      </div>
+      ${href ? `<a class="more-link" href="${href}">더보기 ${icon('next', 13)}</a>` : ''}
+    </div>`;
+  }
+
+  function viewHome() {
+    const fresh = [...D.WORKS].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 10);
+    const hot = [...D.WORKS].sort((a, b) => b.views - a.views).slice(0, 6);
+    return `${heroHTML()}
+
+      <section class="section">
+        ${sectionHead('따끈따끈 신작', '#/new', '<span class="count">NEW</span>')}
+        <div class="rail">${fresh.map(cardHTML).join('')}</div>
+      </section>
+
+      <section class="section">
+        ${sectionHead('오디오툰 Shorts', '#/shorts', '<span class="count">짧게 듣기</span>')}
+        <div class="shorts-rail">${D.SHORTS.map(shortCardHTML).join('')}</div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2 class="section-title"><span class="dot"></span>실시간 HOT</h2>
+          <div class="hot-tabs" id="hotTabs">
+            <button class="on" data-hot="all">전체</button>
+            <button data-hot="voice">음성</button>
+            <button data-hot="ani">애니</button>
+          </div>
+        </div>
+        <div class="hot-list" id="hotList">${hotRowHTML('all')}</div>
+      </section>
+
+      <section class="section">
+        ${sectionHead('추천 크리에이터', '#/creators')}
+        <div class="creator-rail">${D.CREATORS.slice(0, 10).map(creatorCell).join('')}</div>
+      </section>
+
+      <section class="section">
+        ${sectionHead('공지사항', '#/notices')}
+        <div class="notice-card">
+          ${D.NOTICES.slice(0, 3).map((n) => `<a class="notice-row" href="#/notice/${n.id}">
+            ${n.isNew ? '<span class="flag">NEW</span>' : ''}
+            <span class="nt">${esc(n.title)}</span>
+            <span class="nd">${n.date}</span>
+          </a>`).join('')}
+        </div>
+      </section>
+      ${footerHTML()}`;
+  }
+
+  function hotRowHTML(filter) {
+    let list = [...D.WORKS].sort((a, b) => b.views - a.views);
+    if (filter === 'voice') list = list.filter((w) => w.type === '음성');
+    if (filter === 'ani') list = list.filter((w) => w.type === '애니');
+    list = list.slice(0, 6);
+    return list.map((w, i) => {
+      const c = D.creatorById(w.creator);
+      return `<a class="hot-row" href="#/play/${w.id}">
+        <span class="hot-rank">${i + 1}</span>
+        <span class="hot-thumb"><img src="assets/covers/${w.cover}.svg" alt="" loading="lazy"></span>
+        <span class="hot-info">
+          <span class="hot-title">${esc(w.title)}</span>
+          <span class="hot-creator">${esc(c ? c.name : '')}</span>
+          <span class="hot-meta">
+            <span>조회 ${fmtViews(w.views)}</span><span>·</span>
+            <span class="heart">${icon('heart', 10)}${fmtNum(w.likes)}</span><span>·</span>
+            <span>${fmtTime(w.dur)}</span>
+            <span class="coin-tag">${w.price === 0 ? 'FREE' : `${icon('coin', 10)}${w.price}코인`}</span>
+          </span>
+        </span>
+      </a>`;
+    }).join('');
+  }
+
+  function initHome() {
+    const main = $('#heroMain'); if (!main) return;
+    let idx = 0;
+    const slides = $$('.slide', main), dots = $$('#heroDots button', main);
+    const show = (i) => {
+      idx = (i + slides.length) % slides.length;
+      slides.forEach((s, k) => s.classList.toggle('on', k === idx));
+      dots.forEach((d, k) => d.classList.toggle('on', k === idx));
+    };
+    const next = () => show(idx + 1);
+    const prev = () => show(idx - 1);
+    $('#heroNext').addEventListener('click', next);
+    $('#heroPrev').addEventListener('click', prev);
+    dots.forEach((d) => d.addEventListener('click', () => show(Number(d.dataset.dot))));
+    clearInterval(heroTimer);
+    heroTimer = setInterval(next, 6500);
+    main.addEventListener('mouseenter', () => clearInterval(heroTimer));
+    main.addEventListener('mouseleave', () => { clearInterval(heroTimer); heroTimer = setInterval(next, 6500); });
+
+    $('#hotTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      $$('#hotTabs button').forEach((x) => x.classList.toggle('on', x === b));
+      $('#hotList').innerHTML = hotRowHTML(b.dataset.hot);
+    });
+  }
+
+  function viewNew() {
+    const list = [...D.WORKS].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return `${pageHead('신작', '새로 올라온 이야기부터 천천히 들어보세요.', '신작')}
+      <div class="chips" id="newChips">
+        <button class="chip on" data-g="all">전체</button>
+        ${D.GENRES.map((g) => `<button class="chip" data-g="${g.id}">${g.name}</button>`).join('')}
+      </div>
+      <div class="grid-cards" id="newGrid">${list.map(cardHTML).join('')}</div>${footerHTML()}`;
+  }
+  function viewSeries() {
+    const list = [...D.WORKS].sort((a, b) => b.episodes.length - a.episodes.length || b.views - a.views);
+    return `${pageHead('시리즈', '회차로 이어지는 오디오툰을 모았습니다. 1화는 언제나 무료예요.', '시리즈')}
+      <div class="grid-cards">
+        ${list.map((w) => `<div>${cardHTML(w)}<div class="card-meta" style="margin-top:4px">${icon('list', 11)} 전 ${w.episodes.length}화</div></div>`).join('')}
+      </div>${footerHTML()}`;
+  }
+  function viewTop100() {
+    const list = [...D.WORKS].sort((a, b) => b.views - a.views);
+    return `${pageHead('TOP100', '지금 가장 많이 듣는 작품 순위입니다.', 'TOP100')}
+      <div class="hot-tabs" id="topTabs" style="width:max-content;margin-bottom:18px">
+        <button class="on" data-top="all">전체</button>
+        <button data-top="voice">음성</button>
+        <button data-top="ani">애니</button>
+      </div>
+      <div class="hot-list" id="topList">${topListHTML('all', list)}</div>${footerHTML()}`;
+  }
+  function topListHTML(filter, src) {
+    let list = src || [...D.WORKS].sort((a, b) => b.views - a.views);
+    if (filter === 'voice') list = list.filter((w) => w.type === '음성');
+    if (filter === 'ani') list = list.filter((w) => w.type === '애니');
+    return list.map((w, i) => {
+      const c = D.creatorById(w.creator);
+      return `<a class="hot-row" href="#/play/${w.id}">
+        <span class="hot-rank">${i + 1}</span>
+        <span class="hot-thumb"><img src="assets/covers/${w.cover}.svg" alt="" loading="lazy"></span>
+        <span class="hot-info">
+          <span class="hot-title">${esc(w.title)}</span>
+          <span class="hot-creator">${esc(c ? c.name : '')}</span>
+          <span class="hot-meta">
+            <span>조회 ${fmtViews(w.views)}</span><span>·</span>
+            <span class="heart">${icon('heart', 10)}${fmtNum(w.likes)}</span><span>·</span>
+            <span>${fmtTime(w.dur)}</span>
+            <span class="coin-tag">${w.price === 0 ? 'FREE' : `${icon('coin', 10)}${w.price}코인`}</span>
+          </span>
+        </span>
+      </a>`;
+    }).join('');
+  }
+  function viewGenres() {
+    return `${pageHead('장르', '오늘의 기분에 맞는 장르를 골라보세요.', '장르')}
+      <div class="grid-cards" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        ${D.GENRES.map((g) => {
+          const n = D.WORKS.filter((w) => w.genre === g.id).length;
+          return `<a class="creator-card" href="#/genre/${g.id}" style="flex-direction:column;align-items:flex-start;gap:8px">
+            <div style="font-size:26px">${g.icon}</div>
+            <div class="cc-name">${g.name}</div>
+            <div class="cc-tag">${g.desc}</div>
+            <div class="cc-fans">${n}개 작품</div>
+          </a>`;
+        }).join('')}
+      </div>${footerHTML()}`;
+  }
+  function viewGenre(id) {
+    const g = D.genreById(id) || D.GENRES[0];
+    const list = D.WORKS.filter((w) => w.genre === g.id);
+    return `${pageHead(g.name, g.desc, '장르')}
+      <div class="chips">
+        ${D.GENRES.map((x) => `<a class="chip ${x.id === g.id ? 'on' : ''}" href="#/genre/${x.id}">${x.name}</a>`).join('')}
+      </div>
+      <div class="grid-cards">${list.map(cardHTML).join('')}</div>${footerHTML()}`;
+  }
+  function viewShorts() {
+    return `${pageHead('쇼츠', '세로로 짧게 듣는 오디오 클립. 눌러서 바로 재생하세요.', '쇼츠')}
+      <div class="shorts-grid">${D.SHORTS.map(shortCardHTML).join('')}</div>${footerHTML()}`;
+  }
+  function viewCreators() {
+    return `${pageHead('크리에이터', '목소리로 밤을 지켜주는 사람들.', '크리에이터')}
+      <div class="creator-grid">
+        ${D.CREATORS.map((c) => {
+          const on = state.follows.includes(c.id);
+          return `<div class="creator-card">
+            <a class="creator-avatar" href="#/creator/${c.id}"><img src="assets/avatars/${c.avatar}.svg" alt="${esc(c.name)}"></a>
+            <div class="cc-info">
+              <a class="cc-name" href="#/creator/${c.id}">${esc(c.name)}</a>
+              <div class="cc-tag">${esc(c.tagline)}</div>
+              <div class="cc-fans">팔로워 ${fmtNum(c.followers + (on ? 1 : 0))}명 · 작품 ${D.WORKS.filter((w) => w.creator === c.id).length}개</div>
+            </div>
+            <button class="follow-btn ${on ? 'on' : ''}" data-follow="${c.id}">${on ? '팔로잉' : '팔로우'}</button>
+          </div>`;
+        }).join('')}
+      </div>${footerHTML()}`;
+  }
+  function viewCreator(id) {
+    const c = D.creatorById(id);
+    if (!c) return viewNotFound();
+    const works = D.WORKS.filter((w) => w.creator === c.id);
+    const on = state.follows.includes(c.id);
+    return `${pageHead('크리에이터', c.tagline, '크리에이터')}
+      <div class="cd-hero">
+        <div class="creator-avatar"><img src="assets/avatars/${c.avatar}.svg" alt="${esc(c.name)}"></div>
+        <div class="cd-info">
+          <div class="cd-name">${esc(c.name)}</div>
+          <div class="cd-tag">${esc(c.tagline)}</div>
+          <div class="cd-bio">${esc(c.bio)}</div>
+          <div class="cd-stats">
+            <div><b>${fmtNum(c.followers + (on ? 1 : 0))}</b>팔로워</div>
+            <div><b>${works.length}</b>작품</div>
+            <div><b>${c.since}</b>시작</div>
+          </div>
+        </div>
+        <button class="follow-btn ${on ? 'on' : ''}" data-follow="${c.id}" style="height:38px;padding:0 18px">${on ? '팔로잉' : '팔로우'}</button>
+      </div>
+      <section class="section" style="margin-top:26px">
+        ${sectionHead('이 크리에이터의 작품', '')}
+        <div class="grid-cards">${works.map(cardHTML).join('')}</div>
+      </section>${footerHTML()}`;
+  }
+  function viewAttendance() {
+    const att = state.attendance;
+    const t = todayISO();
+    const checkedToday = att.last === t;
+    const labels = ['일', '월', '화', '수', '목', '금', '토'];
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      days.push({ iso, label: labels[d.getDay()], done: att.days.includes(iso), today: iso === t });
+    }
+    return `${pageHead('출석체크', '매일 들러서 코인을 받아가세요.', '출석체크')}
+      <div class="attend-wrap">
+        <div class="attend-main">
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px">
+            <div>
+              <div style="font-size:13px;color:var(--muted)">연속 출석</div>
+              <div style="font-size:30px;font-weight:800;letter-spacing:-.03em">${att.streak}일째 <span style="font-size:14px;color:var(--dim);font-weight:600">· 7일 달성 시 100코인 보너스</span></div>
+            </div>
+            <div class="big-coin"><span class="coin-dot"></span>${fmtNum(state.coins)}</div>
+          </div>
+          <div class="attend-days">
+            ${days.map((d) => `<div class="day ${d.done ? 'done' : ''} ${d.today ? 'today' : ''}">
+              ${d.today ? '<span class="d-today-tag">오늘</span>' : ''}
+              <span class="d-label">${d.label}</span>
+              <span class="d-coin">${d.done ? '✓' : '+30'}</span>
+            </div>`).join('')}
+          </div>
+          <button class="attend-btn" id="attendBtn" ${checkedToday ? 'disabled' : ''}>
+            ${checkedToday ? '오늘 출석 완료 · 내일 또 만나요' : '오늘 출석하고 30코인 받기'}
+          </button>
+          <p style="font-size:11.5px;color:var(--dim);margin:12px 0 0">출석은 하루 한 번, 자정에 초기화됩니다. 체험 계정은 실제 결제 없이 코인을 사용합니다.</p>
+        </div>
+        <div class="attend-side">
+          <div class="side-card">
+            <h3>출석 혜택</h3>
+            <ol>
+              <li>매일 출석 +30코인</li>
+              <li>7일 연속 출석 +100코인</li>
+              <li>코인으로 잠긴 회차 해금</li>
+            </ol>
+          </div>
+          <div class="side-card">
+            <h3>코인 사용처</h3>
+            <p style="font-size:12.5px;color:var(--muted);line-height:1.8;margin:0">2화부터 잠긴 회차를 열람할 때 사용합니다. 1화는 모든 작품이 무료입니다.</p>
+          </div>
+        </div>
+      </div>${footerHTML()}`;
+  }
+  function viewNotices() {
+    return `${pageHead('공지사항', '사운드하트의 새로운 소식입니다.', '공지사항')}
+      <div class="notice-card notice-list-page">
+        ${D.NOTICES.map((n) => `<a class="notice-row" href="#/notice/${n.id}">
+          ${n.isNew ? '<span class="flag">NEW</span>' : ''}
+          <span class="nt">${esc(n.title)}</span>
+          <span class="nd">${n.date}</span>
+        </a>`).join('')}
+      </div>${footerHTML()}`;
+  }
+  function viewNotice(id) {
+    const n = D.NOTICES.find((x) => String(x.id) === String(id));
+    if (!n) return viewNotFound();
+    return `<div class="notice-detail">
+      <div class="page-head"><div class="crumb"><a href="#/notices">공지사항</a> ${icon('next', 12)} ${n.isNew ? 'NEW' : '안내'}</div>
+      <h1>${esc(n.title)}</h1>
+      <div class="meta">${n.date} · 사운드하트 운영팀</div></div>
+      <div class="body">${esc(n.body)}</div>
+      <a class="btn-line" href="#/notices" style="display:inline-flex;align-items:center;margin-top:24px">목록으로</a>
+    </div>${footerHTML()}`;
+  }
+  function viewHelp() {
+    const faqs = [
+      ['작품은 어떻게 들어요?', '작품을 누르면 재생 화면으로 이동합니다. 가운데 재생 버튼을 누르면 빗소리·모닥불 같은 배경음과 낭독이 함께 시작됩니다.'],
+      ['코인은 어떻게 받나요?', '매일 출석체크로 30코인을 받을 수 있고, 7일 연속 출석하면 100코인이 추가로 지급됩니다.'],
+      ['2화부터 잠겨 있어요.', '1화는 모든 작품이 무료입니다. 2화부터는 코인으로 해금할 수 있고, 한 번 해금한 회차는 계속 들을 수 있습니다.'],
+      ['자막과 속도 조절이 되나요?', '재생 화면 오른쪽 위 자막 버튼으로 자막을 켜고 끌 수 있고, 하단에서 1.0x / 1.25x / 1.5x 배속을 선택할 수 있습니다.'],
+      ['모든 작품이 전연령인가요?', '네. 사운드하트는 100% 건전한 전연령 ASMR·오디오툰 플랫폼입니다. 선정적 콘텐츠와 연령 제한 콘텐츠는 제공하지 않습니다.'],
+    ];
+    return `${pageHead('고객센터', '자주 묻는 질문을 모았습니다.', '고객센터')}
+      <div class="panel" style="margin-top:0">
+        ${faqs.map(([q, a]) => `<details style="border-bottom:1px solid var(--line);padding:14px 0">
+          <summary style="cursor:pointer;font-size:14px;font-weight:700">${esc(q)}</summary>
+          <p style="font-size:13px;color:var(--muted);line-height:1.8;margin:10px 0 0">${esc(a)}</p>
+        </details>`).join('')}
+      </div>${footerHTML()}`;
+  }
+
+  function pageHead(title, sub, crumb) {
+    return `<div class="page-head">
+      <div class="crumb">홈 ${icon('next', 12)} ${esc(crumb || title)}</div>
+      <h1>${esc(title)}</h1>
+      ${sub ? `<p>${esc(sub)}</p>` : ''}
+    </div>`;
+  }
+  function footerHTML() {
+    return `<footer class="footer">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <div class="brand">
+            <svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <path d="M20 34s-12.5-7.6-12.5-16.2C7.5 12.6 11 9.5 15 9.5c2.2 0 4 1.1 5 2.7 1-1.6 2.8-2.7 5-2.7 4 0 7.5 3.1 7.5 8.3C32.5 26.4 20 34 20 34z" fill="#ff2d78"/>
+              <path d="M9 17.5v-2.2a11 11 0 0 1 22 0v2.2" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+              <rect x="6.6" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff"/>
+              <rect x="28.8" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff"/>
+            </svg>
+            <span class="brand-name">사운드<b>하트</b></span>
+          </div>
+          <p>잠들기 전 10분, 목소리로 쉬어가는 공간.<br>모든 작품은 전연령이 편안하게 들을 수 있는 건전한 ASMR·오디오툰입니다.</p>
+        </div>
+        <div class="footer-links">
+          <a href="#/genres">장르</a><a href="#/new">신작</a><a href="#/top100">TOP100</a>
+          <a href="#/shorts">쇼츠</a><a href="#/creators">크리에이터</a><a href="#/attendance">출석체크</a>
+          <a href="#/notices">공지사항</a><a href="#/help">고객센터</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <b>사운드하트</b> · 전연령 ASMR 오디오툰 플랫폼 (데모)<br>
+        본 사이트는 포트폴리오/데모 목적으로 제작된 가상 서비스입니다. 등장하는 작품·크리에이터·회사 정보는 모두 창작물이며 실제 인물·단체와 무관합니다.<br>
+        © 2026 SoundHeart. All sounds are procedurally generated in your browser.
+      </div>
+    </footer>`;
+  }
+  function viewNotFound() {
+    return `<div class="empty-state" style="padding:90px 10px">
+      <div class="emoji">🎧</div>
+      <p>찾으시는 페이지가 없습니다.</p>
+      <a class="btn-pink" href="#/home" style="display:inline-flex;align-items:center;margin-top:14px;text-decoration:none">홈으로</a>
+    </div>`;
+  }
+
+  // ---------------- search ----------------
+  function searchWorks(q) {
+    q = (q || '').trim().toLowerCase();
+    if (!q) return [];
+    return D.WORKS.filter((w) => {
+      const c = D.creatorById(w.creator);
+      return w.title.toLowerCase().includes(q) || (c && c.name.toLowerCase().includes(q)) ||
+        w.tags.some((t) => t.toLowerCase().includes(q)) || D.GENRES.find((g) => g.id === w.genre && g.name.includes(q));
+    });
+  }
+  function viewSearch(q) {
+    q = q || '';
+    const res = searchWorks(q);
+    const creators = D.CREATORS.filter((c) => c.name.toLowerCase().includes(q.toLowerCase()) && q);
+    return `${pageHead('검색', '작품, 채널, 태그로 찾아보세요.', '검색')}
+      <div class="search-page-box mobile-only">
+        <div class="search-box" style="height:44px">
+          ${icon('search', 17)}
+          <input id="mobileSearch" type="search" placeholder="작품, 채널, 태그 검색..." value="${esc(q)}" autocomplete="off">
+        </div>
+      </div>
+      ${q ? `<div class="chips">
+        <span class="chip on">‘${esc(q)}’ 검색 결과 ${res.length}개</span>
+        ${['빗소리', '모닥불', '판타지', '로맨스', '별'].map((t) => `<a class="chip" href="#/search?q=${encodeURIComponent(t)}">${t}</a>`).join('')}
+      </div>` : `<div class="chips">
+        <span style="font-size:12.5px;color:var(--dim);padding:8px 4px">추천 검색어</span>
+        ${['빗소리', '모닥불', '판타지', '로맨스', '별', '잠자리', '서점', '바다'].map((t) => `<a class="chip" href="#/search?q=${encodeURIComponent(t)}">${t}</a>`).join('')}
+      </div>`}
+      ${creators.length ? `<section class="section" style="margin-top:6px">
+        <h2 class="section-title" style="margin-bottom:14px"><span class="dot"></span>채널</h2>
+        <div class="creator-grid">${creators.map((c) => `<a class="creator-card" href="#/creator/${c.id}">
+          <div class="creator-avatar"><img src="assets/avatars/${c.avatar}.svg" alt=""></div>
+          <div class="cc-info"><div class="cc-name">${esc(c.name)}</div><div class="cc-tag">${esc(c.tagline)}</div></div>
+        </a>`).join('')}</div>
+      </section>` : ''}
+      ${q && !res.length ? `<div class="empty-state"><div class="emoji">🔍</div><p>‘${esc(q)}’에 대한 작품이 없습니다.<br>다른 검색어로 찾아보세요.</p></div>`
+        : `<div class="grid-cards" style="margin-top:8px">${(q ? res : D.WORKS.slice(0, 10)).map(cardHTML).join('')}</div>`}
+      ${footerHTML()}`;
+  }
+
+  // ---------------- play ----------------
+  const SEED_REVIEWS = [
+    { name: '밤하늘', stars: 5, text: '빗소리가 진짜 창밖에서 나는 것 같아요. 어제는 듣다가 그대로 잠들었습니다.', date: '2026.12.04' },
+    { name: '조용한방', stars: 5, text: '목소리가 너무 다정해서 마음이 편해져요. 자기 전에 매일 듣습니다.', date: '2026.12.02' },
+    { name: '초코라떼', stars: 4, text: '자막이 같이 나와서 좋아요. 배속 1.25로 들으면 딱 좋습니다.', date: '2026.11.30' },
+    { name: '산책하는사람', stars: 5, text: '이런 건전한 오디오툰을 찾고 있었어요. 가족과 함께 들어도 좋네요.', date: '2026.11.28' },
+    { name: '달빛산책', stars: 5, text: '배경음이랑 낭독이 자연스럽게 어우러져요. 다음 화도 기대됩니다.', date: '2026.11.26' },
+    { name: '잠의정원', stars: 4, text: '10분만 듣고 자려다가 끝까지 들었어요. 2화도 바로 해금했습니다.', date: '2026.11.24' },
+  ];
+  function reviewsFor(w) {
+    const idx = Number(w.id.slice(1)) % SEED_REVIEWS.length;
+    const seeds = [SEED_REVIEWS[idx], SEED_REVIEWS[(idx + 2) % SEED_REVIEWS.length], SEED_REVIEWS[(idx + 4) % SEED_REVIEWS.length]];
+    return [...(state.reviews[w.id] || []), ...seeds];
+  }
+
+  function playView(w, epIdx) {
+    const ep = w.episodes[epIdx] || w.episodes[0];
+    const c = D.creatorById(w.creator);
+    const liked = state.likes.includes(w.id);
+    const followed = state.follows.includes(c.id);
+    const unlocked = ep.price === 0 || state.unlocks[`${w.id}:${ep.n}`];
+    const related = D.WORKS.filter((x) => x.genre === w.genre && x.id !== w.id).slice(0, 4);
+    return `<div class="play-page">
+      <div class="play-top">
+        <a class="back-link" href="#/home">${icon('back', 16)} 작품으로 돌아가기</a>
+        <div class="pt-title">${esc(w.title)}</div>
+        <span></span>
+      </div>
+      <div class="play-grid">
+        <div>
+          <div class="stage" id="stage">
+            <img class="stage-bg" src="assets/covers/${w.cover}.svg" alt="">
+            <div class="stage-shade"></div>
+            <div class="stage-top">
+              <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)} · ${ep.n}화</span>
+              <button class="stage-toggle on" id="subToggle" type="button">자막 ON</button>
+            </div>
+            <div class="stage-center">
+              <button class="big-play" id="bigPlay" aria-label="재생">${icon('play', 30)}</button>
+            </div>
+            <div class="subtitle" id="subtitle"></div>
+            <canvas class="viz" id="viz"></canvas>
+            <div class="play-controls">
+              <button class="pc-btn primary" id="pcPlay" aria-label="재생/일시정지">${icon('play', 18)}</button>
+              <span class="pc-time" id="pcTime">0:00 / ${fmtTime(ep.dur)}</span>
+              <div class="seek"><input type="range" id="seek" min="0" max="${ep.dur}" step="0.5" value="0" aria-label="재생 위치"></div>
+              <div class="speed-group" id="speedGroup">
+                <button data-rate="1" class="on">1.0x</button>
+                <button data-rate="1.25">1.25x</button>
+                <button data-rate="1.5">1.5x</button>
+              </div>
+              <button class="pc-vol" id="pcMute" aria-label="음소거">${icon('volume', 18)}</button>
+            </div>
+          </div>
+
+          <div class="play-info">
+            <h1>${esc(w.title)}</h1>
+            <div class="play-sub">${D.genreById(w.genre).name} · ${w.type} · 전 ${w.episodes.length}화 · ${ep.title}</div>
+            <div class="play-creator-row">
+              <a class="pc-avatar" href="#/creator/${c.id}"><img src="assets/avatars/${c.avatar}.svg" alt=""></a>
+              <div>
+                <a class="pc-name" href="#/creator/${c.id}">${esc(c.name)}</a>
+                <div class="pc-fans">팔로워 ${fmtNum(c.followers + (followed ? 1 : 0))}명</div>
+              </div>
+              <button class="btn-follow ${followed ? 'on' : ''}" data-follow="${c.id}">${followed ? '팔로잉' : '팔로우'}</button>
+              <div class="play-actions">
+                <button class="act-btn ${liked ? 'liked' : ''}" id="likeBtn">${icon('heart', 15)} <span id="likeCount">${fmtNum(w.likes + (liked ? 1 : 0))}</span></button>
+                <button class="act-btn" id="shareBtn">${icon('share', 15)} 공유</button>
+              </div>
+            </div>
+            <p class="play-desc clamp" id="descText">${esc(w.desc)}</p>
+            <button class="more-desc" id="descMore" type="button">더보기</button>
+            <div class="tag-row">
+              ${w.tags.map((t) => `<a class="tag" href="#/search?q=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>${icon('review', 16)} 리뷰 <span class="num" id="rvCount">${reviewsFor(w).length}</span></h3>
+            <div class="review-form">
+              <div class="stars" id="stars">
+                ${[1, 2, 3, 4, 5].map((i) => `<button data-star="${i}" class="${i <= 5 ? 'on' : ''}" aria-label="${i}점">★</button>`).join('')}
+              </div>
+              <div class="review-input-row">
+                <textarea id="reviewText" placeholder="이 작품은 어땠나요? 서로에게 도움이 되는 리뷰를 남겨주세요."></textarea>
+                <button class="btn-pink" id="reviewSubmit">등록</button>
+              </div>
+            </div>
+            <div id="reviewList">${reviewListHTML(w)}</div>
+          </div>
+
+          <section class="related">
+            <h2 class="section-title" style="margin-bottom:14px"><span class="dot"></span>이런 작품은 어때요</h2>
+            <div class="related-grid">${related.map(cardHTML).join('')}</div>
+          </section>
+        </div>
+
+        <aside class="ep-panel">
+          <div class="ep-head">
+            <h2>회차 목록</h2>
+            <span class="ep-count">총 ${w.episodes.length}화</span>
+          </div>
+          <div class="ep-list">
+            ${w.episodes.map((e, i) => {
+              const open = e.price === 0 || state.unlocks[`${w.id}:${e.n}`];
+              return `<button class="ep-item ${i === epIdx ? 'on' : ''} ${open ? '' : 'locked'}" data-ep="${i}" type="button">
+                <span class="ep-thumb"><img src="assets/covers/${w.cover}.svg" alt=""></span>
+                <span class="ep-info">
+                  <span class="ep-title">${esc(e.title)}</span>
+                  <span class="ep-meta">
+                    <span>${fmtTime(e.dur)}</span><span>·</span>
+                    ${open ? `<span class="ep-price ${e.price === 0 ? 'free' : ''}">${e.price === 0 ? '무료' : '해금됨'}</span>` : `<span class="ep-price">${icon('coin', 10)}${e.price}코인</span>`}
+                  </span>
+                </span>
+                <span class="ep-lock">${open ? '' : icon('lock', 15)}</span>
+              </button>`;
+            }).join('')}
+          </div>
+        </aside>
+      </div>
+    </div>`;
+  }
+  function reviewListHTML(w) {
+    const list = reviewsFor(w);
+    if (!list.length) return '<div class="empty-state">첫 리뷰를 남겨보세요.</div>';
+    return list.map((r, i) => `<div class="review">
+      <div class="rv-avatar">${esc((r.name || '?').slice(0, 1))}</div>
+      <div class="rv-body">
+        <div class="rv-top">
+          <span class="rv-name">${esc(r.name)}</span>
+          <span class="rv-stars">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</span>
+          <span class="rv-date">${esc(r.date)}</span>
+          ${r.mine ? `<button class="rv-del" data-delreview="${i}">삭제</button>` : ''}
+        </div>
+        <div class="rv-text">${esc(r.text)}</div>
+      </div>
+    </div>`).join('');
+  }
+
+  class Player {
+    constructor(work, epIdx) {
+      this.work = work; this.epIdx = epIdx;
+      this.ep = work.episodes[epIdx];
+      this.time = 0; this.rate = 1; this.playing = false; this.subs = true;
+      this.lineIdx = -1; this.raf = null; this.last = 0; this.muted = false;
+      this.stage = $('#stage');
+      this.seek = $('#seek'); this.timeEl = $('#pcTime'); this.subEl = $('#subtitle');
+      this.viz = $('#viz');
+      this.bind();
+      this.renderTime();
+    }
+    bind() {
+      $('#bigPlay').addEventListener('click', () => this.toggle());
+      $('#pcPlay').addEventListener('click', () => this.toggle());
+      this.seek.addEventListener('input', () => { this.seekTo(Number(this.seek.value)); });
+      $$('#speedGroup button').forEach((b) => b.addEventListener('click', () => this.setRate(Number(b.dataset.rate))));
+      $('#subToggle').addEventListener('click', () => this.toggleSubs());
+      $('#pcMute').addEventListener('click', () => this.toggleMute());
+      this._script = this.buildScript();
+      document.addEventListener('keydown', this.keyHandler = (e) => {
+        if (currentRoute !== 'play') return;
+        const tag = (document.activeElement || {}).tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (e.code === 'Space') { e.preventDefault(); this.toggle(); }
+        if (e.code === 'ArrowRight') { this.seekTo(this.time + 10); }
+        if (e.code === 'ArrowLeft') { this.seekTo(this.time - 10); }
+      });
+    }
+    async play() {
+      if (this.playing) return;
+      this._script = this.buildScript();
+      this.playing = true;
+      this.stage.classList.add('playing');
+      $('#bigPlay').innerHTML = icon('pause', 28);
+      $('#pcPlay').innerHTML = icon('pause', 18);
+      await A.engine.start(this.work.scene);
+      A.engine.setMuted(this.muted);
+      this.speakLine();
+      this.last = performance.now();
+      const loop = (ts) => {
+        if (!this.playing) return;
+        const dt = Math.min(0.5, (ts - this.last) / 1000);
+        this.last = ts;
+        this.time += dt * this.rate;
+        if (this.time >= this.ep.dur) { this.time = this.ep.dur; this.onEnd(); return; }
+        this.renderTime();
+        this.syncLine();
+        this.draw();
+        this.raf = requestAnimationFrame(loop);
+      };
+      this.raf = requestAnimationFrame(loop);
+    }
+    pause() {
+      this.playing = false;
+      this.stage.classList.remove('playing');
+      $('#bigPlay').innerHTML = icon('play', 30);
+      $('#pcPlay').innerHTML = icon('play', 18);
+      if (this.raf) cancelAnimationFrame(this.raf);
+      A.engine.stop(.35);
+      A.cancelSpeech();
+    }
+    toggle() { this.playing ? this.pause() : this.play(); }
+    onEnd() {
+      this.pause();
+      this.draw(true);
+      const next = this.epIdx + 1;
+      if (next < this.work.episodes.length) {
+        const ne = this.work.episodes[next];
+        const open = ne.price === 0 || state.unlocks[`${this.work.id}:${ne.n}`];
+        if (open) { toast('다음 화를 이어서 재생합니다'); goPlay(this.work.id, next, true); }
+        else { toast(`${ne.n}화는 코인으로 해금할 수 있어요`); openUnlock(this.work, next); }
+      } else {
+        toast('마지막 화까지 들었어요. 오늘 밤도 편안하게');
+      }
+    }
+    seekTo(t) {
+      this.time = Math.max(0, Math.min(this.ep.dur, t));
+      this.lineIdx = -1;
+      this.renderTime();
+      this.syncLine(true);
+    }
+    setRate(r) {
+      this.rate = r;
+      $$('#speedGroup button').forEach((b) => b.classList.toggle('on', Number(b.dataset.rate) === r));
+      if (this.playing) { A.cancelSpeech(); this.speakLine(); }
+    }
+    toggleSubs() {
+      this.subs = !this.subs;
+      const b = $('#subToggle');
+      b.classList.toggle('on', this.subs);
+      b.textContent = this.subs ? '자막 ON' : '자막 OFF';
+      this.subEl.style.opacity = this.subs ? '1' : '0';
+      if (!this.subs) this.subEl.textContent = '';
+      else this.syncLine(true);
+    }
+    toggleMute() {
+      this.muted = !this.muted;
+      A.engine.setMuted(this.muted);
+      $('#pcMute').innerHTML = icon(this.muted ? 'mute' : 'volume', 18);
+      this.toggleMutedSpeech();
+    }
+    toggleMutedSpeech() {
+      if (this.muted) A.cancelSpeech();
+      else if (this.playing) this.speakLine();
+    }
+    buildScript() {
+      const base = this.work.script;
+      // 회차가 올라갈수록 시작 문장을 조금씩 바꿔 같은 작품도 다르게 들리도록
+      const shift = base.length ? (this.epIdx * 2) % base.length : 0;
+      return base.map((l, i) => ({ at: l.at, text: base[(i + shift) % base.length].text }))
+        .sort((a, b) => a.at - b.at);
+    }
+    script() { return this._script; }
+    currentLine() {
+      const s = this.script();
+      let idx = -1;
+      for (let i = 0; i < s.length; i++) if (s[i].at <= this.time) idx = i;
+      return { s, idx };
+    }
+    syncLine(force) {
+      if (!this.subs) return;
+      const { s, idx } = this.currentLine();
+      if (idx < 0) { this.subEl.textContent = ''; this.lineIdx = -1; return; }
+      if (idx !== this.lineIdx || force) {
+        this.lineIdx = idx;
+        this.subEl.textContent = s[idx].text;
+        if (this.playing) this.speakText(s[idx].text);
+      }
+    }
+    speakLine() {
+      const { s, idx } = this.currentLine();
+      if (idx >= 0) this.speakText(s[idx].text);
+    }
+    speakText(t) { A.speak(`${t}`, this.rate); }
+    renderTime() {
+      this.seek.value = String(this.time);
+      this.timeEl.textContent = `${fmtTime(this.time)} / ${fmtTime(this.ep.dur)}`;
+      if (this.seek.max !== String(this.ep.dur)) this.seek.max = String(this.ep.dur);
+    }
+    draw(clear) {
+      if (!this.viz) return;
+      if (clear) { const c = this.viz.getContext('2d'); c && c.clearRect(0, 0, this.viz.width, this.viz.height); return; }
+      const analyser = A.engine.analyser;
+      if (analyser) A.drawBars(this.viz, analyser, '#ff2d78', '#8b5cf6');
+    }
+    destroy() {
+      this.pause();
+      if (this.keyHandler) document.removeEventListener('keydown', this.keyHandler);
+    }
+  }
+
+  let pendingAutoplay = false;
+  function goPlay(workId, epIdx, autoplay) {
+    const target = `#/play/${workId}?ep=${epIdx}`;
+    pendingAutoplay = !!autoplay;
+    if (location.hash === target) { render(); return; }
+    location.hash = target;
+  }
+
+  function initPlay(work, epIdx) {
+    const p = new Player(work, epIdx);
+    activePlayer = p;
+
+    $('#likeBtn').addEventListener('click', () => {
+      const on = state.likes.includes(work.id);
+      if (on) state.likes = state.likes.filter((x) => x !== work.id);
+      else state.likes.push(work.id);
+      save(); refreshHeader();
+      $('#likeBtn').classList.toggle('liked', !on);
+      $('#likeCount').textContent = fmtNum(work.likes + (on ? 0 : 1));
+      toast(on ? '좋아요를 취소했어요' : '좋아요를 눌렀어요');
+    });
+    $('#shareBtn').addEventListener('click', async () => {
+      const url = location.href;
+      try {
+        if (navigator.share) { await navigator.share({ title: work.title, text: `${work.title} · 사운드하트`, url }); return; }
+        await navigator.clipboard.writeText(url);
+        toast('링크를 복사했어요');
+      } catch (e) { toast('주소창의 링크를 복사해 주세요'); }
+    });
+    const more = $('#descMore');
+    if (more) more.addEventListener('click', () => {
+      const d = $('#descText');
+      const c = d.classList.toggle('clamp');
+      more.textContent = c ? '더보기' : '접기';
+    });
+    $$('[data-ep]').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.ep);
+      const e = work.episodes[i];
+      const open = e.price === 0 || state.unlocks[`${work.id}:${e.n}`];
+      if (!open) { openUnlock(work, i); return; }
+      goPlay(work.id, i, true);
+    }));
+    // reviews
+    let stars = 5;
+    const starsEl = $('#stars');
+    starsEl.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-star]'); if (!b) return;
+      stars = Number(b.dataset.star);
+      $$('[data-star]', starsEl).forEach((x) => x.classList.toggle('on', Number(x.dataset.star) <= stars));
+    });
+    $('#reviewSubmit').addEventListener('click', () => {
+      const ta = $('#reviewText');
+      const text = ta.value.trim();
+      if (!text) { toast('리뷰 내용을 입력해 주세요'); ta.focus(); return; }
+      const d = new Date();
+      const item = { name: state.loggedIn ? state.name : '게스트', stars, text, date: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`, mine: true };
+      state.reviews[work.id] = [item, ...(state.reviews[work.id] || [])];
+      save();
+      ta.value = '';
+      $('#reviewList').innerHTML = reviewListHTML(work);
+      $('#rvCount').textContent = reviewsFor(work).length;
+      bindReviewDelete(work);
+      toast('리뷰를 등록했어요');
+    });
+    bindReviewDelete(work);
+  }
+  function bindReviewDelete(work) {
+    $$('[data-delreview]').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.delreview);
+      state.reviews[work.id] = (state.reviews[work.id] || []).filter((_, k) => k !== i);
+      save();
+      $('#reviewList').innerHTML = reviewListHTML(work);
+      $('#rvCount').textContent = reviewsFor(work).length;
+      bindReviewDelete(work);
+      toast('리뷰를 삭제했어요');
+    }));
+  }
+
+  function openUnlock(work, epIdx) {
+    const ep = work.episodes[epIdx];
+    if (!state.loggedIn) {
+      openModal(`<button class="modal-close" data-close>${icon('close', 18)}</button>
+        <h3>로그인이 필요해요</h3>
+        <p>${ep.n}화를 해금하려면 로그인해 주세요. 체험 계정으로 바로 시작할 수 있습니다.</p>
+        <div class="modal-actions"><a class="btn-pink" href="#/login" data-close style="display:grid;place-items:center;text-decoration:none">로그인하기</a>
+        <button class="btn-line" data-close>나중에</button></div>`);
+      return;
+    }
+    const enough = state.coins >= ep.price;
+    openModal(`<button class="modal-close" data-close>${icon('close', 18)}</button>
+      <h3>${ep.n}화를 해금할까요?</h3>
+      <p>한 번 해금한 회차는 언제든 다시 들을 수 있어요.</p>
+      <div class="unlock-row">
+        <div>${esc(ep.title)}<div class="u-bal">보유 코인 ${fmtNum(state.coins)}</div></div>
+        <div class="u-price">${icon('coin', 13)} ${ep.price}코인</div>
+      </div>
+      ${enough ? '' : '<p style="color:var(--pink-2);margin-top:12px">코인이 부족해요. 출석체크로 30코인을 받아보세요.</p>'}
+      <div class="modal-actions">
+        ${enough ? `<button class="btn-pink" id="doUnlock">${ep.price}코인으로 해금</button>`
+          : `<a class="btn-pink" href="#/attendance" data-close style="display:grid;place-items:center;text-decoration:none">출석체크 하러 가기</a>`}
+        <button class="btn-line" data-close>취소</button>
+      </div>`);
+    const doBtn = $('#doUnlock');
+    if (doBtn) doBtn.addEventListener('click', () => {
+      state.coins -= ep.price;
+      state.unlocks[`${work.id}:${ep.n}`] = true;
+      save(); refreshHeader(); closeModal();
+      toast(`${ep.n}화를 해금했어요`);
+      goPlay(work.id, epIdx, true);
+    });
+  }
+
+  // ---------------- attendance ----------------
+  function checkIn() {
+    if (!state.loggedIn) { toast('로그인하면 출석체크를 할 수 있어요'); location.hash = '#/login'; return; }
+    const t = todayISO();
+    const att = state.attendance;
+    if (att.last === t) { toast('오늘은 이미 출석했어요'); return; }
+    att.last = t;
+    att.days = [...new Set([...att.days, t])].slice(-30);
+    att.streak = (att.streak || 0) + 1;
+    let got = 30;
+    if (att.streak % 7 === 0) got += 100;
+    state.coins += got;
+    save(); refreshHeader();
+    render();
+    toast(`출석 완료! ${got}코인을 받았어요${got > 30 ? ' (7일 연속 보너스)' : ''}`);
+  }
+
+  // ---------------- auth ----------------
+  function viewLogin(params) {
+    const switching = params.get('switch');
+    return `<div class="auth-wrap">
+      <div class="auth-card">
+        <h1 class="auth-title">${switching ? '계정 전환' : '사운드하트 시작하기'}</h1>
+        <p class="auth-sub">로그인하면 코인, 좋아요, 해금한 회차가 저장됩니다. 이 사이트는 데모이며 실제 결제는 없습니다.</p>
+        <div class="field"><label for="loginName">닉네임</label><input id="loginName" type="text" placeholder="예: 밤하늘" maxlength="12" value="${esc(state.loggedIn ? state.name : '')}"></div>
+        <div class="field"><label for="loginEmail">이메일</label><input id="loginEmail" type="email" placeholder="you@example.com"></div>
+        <button class="auth-btn" id="loginSubmit">이메일로 시작하기</button>
+        <div class="auth-divider">또는 체험 계정으로 바로 시작</div>
+        <div class="demo-list">
+          <button class="demo-btn" data-demo="byeol">
+            <span class="db-av"><img src="assets/avatars/byeolbam.svg" alt=""></span>
+            <span><span class="db-t">별빛여행자</span><span class="db-s">보유 코인 500 · 좋아요 0</span></span>
+            <span class="db-go">체험하기</span>
+          </button>
+          <button class="demo-btn" data-demo="bam">
+            <span class="db-av"><img src="assets/avatars/dalbit.svg" alt=""></span>
+            <span><span class="db-t">밤의산책자</span><span class="db-s">보유 코인 1,200 · 출석 3일</span></span>
+            <span class="db-go">체험하기</span>
+          </button>
+        </div>
+        ${state.loggedIn ? `<button class="btn-line" id="logoutBtn" style="width:100%;margin-top:16px">로그아웃</button>` : ''}
+        <p class="auth-note">데모 계정은 브라우저(localStorage)에만 저장되며 서버로 전송되지 않습니다. 모든 작품은 전연령입니다.</p>
+      </div>
+    </div>${footerHTML()}`;
+  }
+  function doLogin(profile) {
+    state.loggedIn = true;
+    state.name = profile.name;
+    state.avatar = profile.avatar;
+    state.coins = profile.coins;
+    save(); refreshHeader(); renderNav();
+    toast(`${profile.name} 님, 환영합니다`);
+    location.hash = '#/home';
+  }
+  function initLogin() {
+    $$('[data-demo]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.demo === 'byeol') doLogin({ name: '별빛여행자', avatar: 'byeolbam', coins: 500 });
+      else doLogin({ name: '밤의산책자', avatar: 'dalbit', coins: 1200 });
+    }));
+    const sb = $('#loginSubmit');
+    if (sb) sb.addEventListener('click', () => {
+      const name = ($('#loginName').value || '').trim() || '밤하늘';
+      const email = ($('#loginEmail').value || '').trim();
+      if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('이메일 주소를 확인해 주세요'); $('#loginEmail').focus(); return; }
+      doLogin({ name: name.slice(0, 12), avatar: 'byeolbam', coins: state.loggedIn ? state.coins : 300 });
+    });
+    const lo = $('#logoutBtn');
+    if (lo) lo.addEventListener('click', () => {
+      if (!confirm('로그아웃할까요? 저장된 좋아요와 해금 내역은 이 브라우저에 남습니다.')) return;
+      state.loggedIn = false;
+      save(); refreshHeader(); renderNav();
+      toast('로그아웃했어요');
+      location.hash = '#/home';
+    });
+  }
+
+  // ---------------- my ----------------
+  function viewMy() {
+    const liked = D.WORKS.filter((w) => state.likes.includes(w.id));
+    const unlocked = Object.keys(state.unlocks).length;
+    const myReviews = Object.values(state.reviews).reduce((a, b) => a + b.length, 0);
+    const follows = state.follows.length;
+    return `${pageHead('내 서재', state.loggedIn ? `${state.name} 님의 서재입니다.` : '로그인하면 서재가 저장됩니다.', '내 서재')}
+      <div class="my-grid">
+        <div class="my-card">
+          <div class="my-avatar"><img src="assets/avatars/${state.avatar}.svg" alt=""></div>
+          <div class="my-name">${esc(state.loggedIn ? state.name : '게스트')}</div>
+          <div class="my-role">${state.loggedIn ? '전연령 청취자 · 체험 계정' : '로그인하고 코인을 받아보세요'}</div>
+          <div class="my-stats">
+            <div class="my-stat"><b>${fmtNum(state.coins)}</b><span>코인</span></div>
+            <div class="my-stat"><b>${liked.length}</b><span>좋아요</span></div>
+            <div class="my-stat"><b>${follows}</b><span>팔로우</span></div>
+          </div>
+          <div class="my-menu">
+            <a href="#/attendance">${icon('attendance', 17)} 출석체크 · ${state.attendance.streak || 0}일 연속</a>
+            <a href="#/shorts">${icon('shorts', 17)} 쇼츠 보기</a>
+            <button id="myTheme">${icon('moon', 17)} 테마 전환</button>
+            ${state.loggedIn ? `<a href="#/login?switch=1">${icon('user', 17)} 계정 전환</a>` : `<a href="#/login">${icon('user', 17)} 로그인</a>`}
+            <button id="resetData" class="danger">${icon('close', 17)} 데모 데이터 초기화</button>
+          </div>
+        </div>
+        <div>
+          <div class="panel" style="margin-top:0">
+            <h3>${icon('heart', 16)} 좋아요한 작품 <span class="num">${liked.length}</span></h3>
+            ${liked.length ? `<div class="grid-cards" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 14px">${liked.map(cardHTML).join('')}</div>` : '<div class="empty-state"><div class="emoji">🤍</div><p>아직 좋아요한 작품이 없어요.<br>마음에 드는 작품에 하트를 눌러보세요.</p></div>'}
+          </div>
+          <div class="panel">
+            <h3>${icon('mic', 16)} 나의 활동</h3>
+            <div class="my-stats" style="margin-top:0">
+              <div class="my-stat"><b>${unlocked}</b><span>해금한 회차</span></div>
+              <div class="my-stat"><b>${myReviews}</b><span>작성한 리뷰</span></div>
+              <div class="my-stat"><b>${state.attendance.days.length}</b><span>출석한 날</span></div>
+            </div>
+            <div style="margin-top:16px;font-size:12.5px;color:var(--dim)">팔로우한 크리에이터: ${follows ? D.CREATORS.filter((c) => state.follows.includes(c.id)).map((c) => c.name).join(', ') : '없음'}</div>
+          </div>
+        </div>
+      </div>${footerHTML()}`;
+  }
+
+  // ---------------- modals ----------------
+  function openModal(html) {
+    $('#modal').innerHTML = html;
+    $('#modalBackdrop').classList.add('open');
+    document.body.style.overflow = 'hidden';
+    $$('#modal [data-close]').forEach((b) => b.addEventListener('click', () => { closeModal(); }));
+    $$('#modal .modal-close').forEach((b) => b.addEventListener('click', closeModal));
+  }
+  function closeModal() {
+    $('#modalBackdrop').classList.remove('open');
+    if (!document.querySelector('.modal-backdrop.open')) document.body.style.overflow = '';
+  }
+  function openShare(work) {
+    openModal(`<button class="modal-close" data-close>${icon('close', 18)}</button>
+      <h3>공유하기</h3><p>${esc(work.title)}</p>
+      <div class="unlock-row" style="word-break:break-all;font-size:12px;color:var(--muted)">${esc(location.href)}</div>
+      <div class="modal-actions"><button class="btn-pink" id="copyLink">링크 복사</button><button class="btn-line" data-close>닫기</button></div>`);
+    $('#copyLink').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(location.href); toast('링크를 복사했어요'); closeModal(); }
+      catch (e) { toast('길게 눌러 링크를 복사해 주세요'); }
+    });
+  }
+
+  // shorts player
+  let smState = null;
+  function openShorts(s) {
+    const c = D.creatorById(s.creator);
+    const w = D.byId(s.work);
+    const liked = state.shortsLikes.includes(s.id);
+    $('#shortsModal').innerHTML = `
+      <div class="sm-stage">
+        <img src="assets/shorts/${s.art}.svg" alt="${esc(s.title)}">
+        <div class="sm-shade"></div>
+        <div class="sm-top">
+          <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)}</span>
+          <button class="icon-btn" data-smclose style="color:#fff">${icon('close', 20)}</button>
+        </div>
+        <button class="sm-bigplay" id="smPlay">${icon('play', 26)}</button>
+        <div class="sm-wave" id="smWave">${Array.from({ length: 28 }, () => '<i></i>').join('')}</div>
+        <div class="sm-actions">
+          <button class="sm-act ${liked ? 'liked' : ''}" id="smLike"><span class="ic">${icon('heart', 18)}</span><span id="smLikeN">${fmtNum(w.likes % 1000 + (liked ? 1 : 0))}</span></button>
+          <a class="sm-act" href="#/play/${w.id}" data-smclose><span class="ic">${icon('play', 16)}</span><span>원작</span></a>
+        </div>
+        <div class="sm-copy">
+          <div class="sm-title">${esc(s.title)}</div>
+          <div class="sm-sub">${esc(c.name)} · 조회 ${fmtViews(s.views)}</div>
+        </div>
+        <div class="sm-progress"><i id="smProgress"></i></div>
+      </div>`;
+    $('#shortsBackdrop').classList.add('open');
+    document.body.style.overflow = 'hidden';
+    const st = { playing: false, t: 0, raf: null, last: 0 };
+    smState = st;
+    const dur = Math.min(30, Math.max(12, s.dur));
+    const prog = $('#smProgress');
+    $('#smPlay').addEventListener('click', () => toggleShort());
+    $('#smLike').addEventListener('click', () => {
+      const on = state.shortsLikes.includes(s.id);
+      state.shortsLikes = on ? state.shortsLikes.filter((x) => x !== s.id) : [...state.shortsLikes, s.id];
+      save();
+      $('#smLike').classList.toggle('liked', !on);
+      $('#smLikeN').textContent = fmtNum(w.likes % 1000 + (!on ? 1 : 0));
+      toast(on ? '좋아요를 취소했어요' : '좋아요를 눌렀어요');
+    });
+    async function toggleShort() {
+      if (st.playing) { pauseShort(); return; }
+      st.playing = true;
+      st.last = performance.now();
+      $('#smPlay').innerHTML = icon('pause', 24);
+      $('#smWave').classList.add('play');
+      await A.shortsEngine.start(w.scene);
+      A.speak(`${w.title}. ${c.name}의 쇼츠입니다.`, 1);
+      const loop = (ts) => {
+        if (!st.playing) return;
+        const dt = (ts - st.last) / 1000;
+        st.last = ts;
+        st.t += dt;
+        prog.style.width = Math.min(100, (st.t / dur) * 100) + '%';
+        if (st.t >= dur) { pauseShort(); prog.style.width = '100%'; return; }
+        st.raf = requestAnimationFrame(loop);
+      };
+      st.raf = requestAnimationFrame(loop);
+    }
+    function pauseShort() {
+      st.playing = false;
+      if (st.raf) cancelAnimationFrame(st.raf);
+      A.shortsEngine.stop(.3);
+      A.cancelSpeech();
+      $('#smPlay').innerHTML = icon('play', 26);
+      $('#smWave').classList.remove('play');
+    }
+    st.pause = pauseShort;
+    $$('[data-smclose]').forEach((b) => b.addEventListener('click', () => closeShorts()));
+    if (window.innerWidth <= 1080) toggleShort();
+  }
+  function closeShorts() {
+    if (smState) { smState.pause(); smState = null; }
+    $('#shortsBackdrop').classList.remove('open');
+    if (!document.querySelector('.modal-backdrop.open')) document.body.style.overflow = '';
+  }
+
+  // ---------------- router ----------------
+  function parseHash() {
+    const raw = location.hash.replace(/^#/, '') || '/home';
+    const [path, qs] = raw.split('?');
+    const segs = path.split('/').filter(Boolean);
+    return { route: segs[0] || 'home', param: segs[1] || '', params: new URLSearchParams(qs || '') };
+  }
+
+  function render() {
+    const { route, param, params } = parseHash();
+    clearInterval(heroTimer); heroTimer = null;
+    if (activePlayer) { activePlayer.destroy(); activePlayer = null; }
+    if (smState && route !== 'shorts') closeShorts();
+    A.engine.stop(.2); A.cancelSpeech();
+    closeDrawer();
+
+    let html = '', navKey = route;
+    switch (route) {
+      case 'home': html = viewHome(); break;
+      case 'new': html = viewNew(); navKey = 'new'; break;
+      case 'series': html = viewSeries(); break;
+      case 'top100': html = viewTop100(); break;
+      case 'genres': html = viewGenres(); navKey = 'genres'; break;
+      case 'genre': html = viewGenre(param); navKey = 'genres'; break;
+      case 'shorts': html = viewShorts(); break;
+      case 'creators': html = viewCreators(); break;
+      case 'creator': html = viewCreator(param); navKey = 'creators'; break;
+      case 'attendance': html = viewAttendance(); break;
+      case 'notices': html = viewNotices(); break;
+      case 'notice': html = viewNotice(param); navKey = 'notices'; break;
+      case 'help': html = viewHelp(); break;
+      case 'search': html = viewSearch(params.get('q') || ''); break;
+      case 'my': html = viewMy(); break;
+      case 'login': html = viewLogin(params); break;
+      case 'play': {
+        const w = D.byId(param);
+        if (!w) { html = viewNotFound(); break; }
+        const epIdx = Math.max(0, Math.min(w.episodes.length - 1, Number(params.get('ep') || 0) || 0));
+        const ep = w.episodes[epIdx];
+        const open = ep.price === 0 || state.unlocks[`${w.id}:${ep.n}`];
+        if (!open) { html = lockedView(w, epIdx); break; }
+        html = playView(w, epIdx);
+        navKey = '';
+        break;
+      }default: html = viewNotFound(); navKey = '';
+    }
+    $('#view').innerHTML = html;
+    setActiveNav(navKey);
+    window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+
+    if (route === 'home') initHome();
+    if (route === 'new') {
+      $('#newChips').addEventListener('click', (e) => {
+        const b = e.target.closest('.chip'); if (!b) return;
+        $$('#newChips .chip').forEach((x) => x.classList.toggle('on', x === b));
+        const g = b.dataset.g;
+        const list = [...D.WORKS].sort((a, b2) => b2.createdAt.localeCompare(a.createdAt)).filter(( w ) => g === 'all' || w.genre === g);
+        $('#newGrid').innerHTML = list.map(cardHTML).join('');
+      });
+    }
+    if (route === 'top100') {
+      $('#topTabs').addEventListener('click', (e) => {
+        const b = e.target.closest('button'); if (!b) return;
+        $$('#topTabs button').forEach((x) => x.classList.toggle('on', x === b));
+        $('#topList').innerHTML = topListHTML(b.dataset.top);
+      });
+    }
+    if (route === 'attendance') {
+      const btn = $('#attendBtn');
+      if (btn && !btn.disabled) btn.addEventListener('click', checkIn);
+    }
+    if (route === 'play') {
+      const w = D.byId(param);
+      const epIdx = Math.max(0, Math.min(w.episodes.length - 1, Number(params.get('ep') || 0) || 0));
+      const ep = w.episodes[epIdx];
+      if (ep.price === 0 || state.unlocks[`${w.id}:${ep.n}`]) {
+        initPlay(w, epIdx);
+        if (pendingAutoplay && activePlayer) { pendingAutoplay = false; activePlayer.play(); }
+      } else {
+        const ub = $('#lockedUnlock');
+        if (ub) ub.addEventListener('click', () => openUnlock(w, epIdx));
+      }
+      pendingAutoplay = false;
+    }
+    if (route === 'login') initLogin();
+    if (route === 'my') {
+      $('#myTheme').addEventListener('click', toggleTheme);
+      $('#resetData').addEventListener('click', () => {
+        if (!confirm('체험 데이터(좋아요·해금·리뷰·출석)를 모두 지울까요?')) return;
+        localStorage.removeItem(SKEY);
+        state = loadState();
+        save(); refreshHeader(); renderNav(); render();
+        toast('데모 데이터를 초기화했어요');
+      });
+    }
+    bindFollows();
+    bindShortCards();
+    window.scrollTo(0, 0);
+  }
+
+  function lockedView(w, epIdx) {
+    const ep = w.episodes[epIdx];
+    return `${pageHead(w.title, `${ep.n}화는 코인으로 해금할 수 있어요.`, '작품')}
+      <div class="panel" style="max-width:520px;margin:0 auto;text-align:center;padding:40px 24px">
+        <div style="font-size:40px;margin-bottom:10px">🔒</div>
+        <h2 style="font-size:18px;font-weight:800;margin:0 0 8px">${esc(ep.title)}</h2>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:18px">1화는 무료입니다. 이 회차를 해금하려면 ${ep.price}코인이 필요합니다.</p>
+        <div class="big-coin" style="justify-content:center"><span class="coin-dot"></span>${fmtNum(state.coins)}</div>
+        <div style="display:flex;gap:8px;margin-top:20px;justify-content:center">
+          <button class="btn-pink" id="lockedUnlock">${ep.price}코인으로 해금</button>
+          <a class="btn-line" href="#/play/${w.id}" style="display:grid;place-items:center;text-decoration:none">1화 듣기</a>
+        </div>
+      </div>`;
+  }
+
+  function bindFollows() {
+    $$('[data-follow]').forEach((b) => b.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const id = b.dataset.follow;
+      const on = state.follows.includes(id);
+      if (on) state.follows = state.follows.filter((x) => x !== id);
+      else state.follows.push(id);
+      save();
+      const c = D.creatorById(id);
+      toast(on ? `${c.name} 팔로우를 취소했어요` : `${c.name} 님을 팔로우했어요`);
+      // refresh buttons + counts in place
+      $$(`[data-follow="${id}"]`).forEach((el) => {
+        const now = state.follows.includes(id);
+        if (el.classList.contains('follow-btn')) {
+          el.classList.toggle('on', now);
+          el.textContent = now ? '팔로잉' : '팔로우';
+        } else {
+          el.classList.toggle('on', now);
+          el.innerHTML = icon(now ? 'check' : 'plus', 12);
+        }
+      });
+      $$('.creator-cell').forEach((cell) => {
+        const link = cell.querySelector('.creator-name');
+        if (link && link.getAttribute('href') === `#/creator/${id}`) {
+          const fans = cell.querySelector('.creator-fans');
+          if (fans && c) fans.textContent = `팔로워 ${fmtNum(c.followers + (state.follows.includes(id) ? 1 : 0))}명`;
+        }
+      });
+      const pcRow = b.closest('.play-creator-row');
+      if (pcRow) {
+        const fans = pcRow.querySelector('.pc-fans');
+        if (fans && c) fans.textContent = `팔로워 ${fmtNum(c.followers + (state.follows.includes(id) ? 1 : 0))}명`;
+      }
+    }));
+  }
+  function bindShortCards() {
+    $$('[data-short]').forEach((a) => a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const s = D.SHORTS.find((x) => x.id === a.dataset.short);
+      if (s) openShorts(s);
+    }));
+  }
+
+  // ---------------- global events ----------------
+  function initGlobal() {
+    $('#menuBtn').addEventListener('click', openDrawer);
+    $('#drawerBackdrop').addEventListener('click', closeDrawer);
+    $('#modalBackdrop').addEventListener('click', (e) => { if (e.target.id === 'modalBackdrop') closeModal(); });
+    $('#shortsBackdrop').addEventListener('click', (e) => { if (e.target.id === 'shortsBackdrop') closeShorts(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { closeModal(); closeShorts(); closeDrawer(); closeSearchDrop(); }
+      const tag = (document.activeElement || {}).tagName;
+      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') { e.preventDefault(); $('#searchInput').focus(); }
+    });
+    const input = $('#searchInput'), drop = $('#searchDrop');
+    const renderDrop = () => {
+      const q = input.value.trim();
+      if (!q) { drop.classList.remove('open'); return; }
+      const res = searchWorks(q).slice(0, 6);
+      const cr = D.CREATORS.filter((c) => c.name.includes(q)).slice(0, 2);
+      drop.innerHTML = `<div class="sd-head">‘${esc(q)}’ 검색 결과</div>` +
+        (res.length || cr.length ? '' : '<div class="sd-empty">일치하는 작품이 없습니다</div>') +
+        res.map((w) => `<a class="sd-item" href="#/play/${w.id}">
+          <img src="assets/covers/${w.cover}.svg" alt="">
+          <span><span class="t">${esc(w.title)}</span><br><span class="m">${esc(D.creatorById(w.creator).name)} · ${D.genreById(w.genre).name}</span></span>
+        </a>`).join('') +
+        cr.map((c) => `<a class="sd-item" href="#/creator/${c.id}">
+          <img src="assets/avatars/${c.avatar}.svg" alt="" style="width:32px;height:32px;border-radius:50%">
+          <span><span class="t">${esc(c.name)}</span><br><span class="m">채널 · 팔로워 ${fmtNum(c.followers)}명</span></span>
+        </a>`).join('') +
+        `<a class="sd-item" href="#/search?q=${encodeURIComponent(q)}" style="justify-content:center;color:var(--pink-2);font-size:12px;font-weight:700">전체 결과 보기</a>`;
+      drop.classList.add('open');
+    };
+    input.addEventListener('input', renderDrop);
+    input.addEventListener('focus', renderDrop);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { location.hash = `#/search?q=${encodeURIComponent(input.value.trim())}`; closeSearchDrop(); input.blur(); }
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.topbar-search')) closeSearchDrop();
+    });
+    drop.addEventListener('click', () => closeSearchDrop());
+    window.addEventListener('hashchange', () => { closeSearchDrop(); render(); });
+    window.addEventListener('beforeunload', () => { if (activePlayer) activePlayer.pause(); });
+  }
+  function closeSearchDrop() { $('#searchDrop').classList.remove('open'); }
+
+  // ---------------- boot ----------------
+  renderNav();
+  refreshHeader();
+  initGlobal();
+  render();
+})();
