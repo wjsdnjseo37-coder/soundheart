@@ -1,6 +1,7 @@
 /* 사운드하트 — 앱 라우터 · 화면 · 플레이어 */
 (() => {
   'use strict';
+  const ASSET_V = '?v=6';
   const D = window.SH_DATA;
   const A = window.SH_AUDIO;
   const $ = (s, r = document) => r.querySelector(s);
@@ -195,7 +196,7 @@
     const c = D.creatorById(w.creator);
     return `<a class="card" href="#/play/${w.id}">
       <div class="card-thumb">
-        <img src="assets/covers/${w.cover}.svg" alt="${esc(w.title)} 표지" loading="lazy">
+        <img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="${esc(w.title)} 표지" loading="lazy">
         ${badge(w)}
         ${w.badge ? `<span class="badge new">${w.badge}</span>` : ''}
         <span class="dur-chip">${fmtTime(w.dur)}</span>
@@ -211,7 +212,7 @@
   }
   function shortCardHTML(s) {
     return `<a class="short-card" href="#/shorts" data-short="${s.id}">
-      <img src="assets/shorts/${s.art}.svg" alt="${esc(s.title)}" loading="lazy">
+      <img src="assets/shorts/${s.art}.svg${ASSET_V}" alt="${esc(s.title)}" loading="lazy">
       <div class="sc-shade"></div>
       <span class="sc-play">${icon('play', 12)}</span>
       <div class="sc-copy">
@@ -225,7 +226,7 @@
     const on = state.follows.includes(c.id);
     return `<div class="creator-cell">
       <a class="creator-avatar" href="#/creator/${c.id}" aria-label="${esc(c.name)} 채널">
-        <img src="assets/avatars/${c.avatar}.svg" alt="${esc(c.name)}" loading="lazy">
+        <img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="${esc(c.name)}" loading="lazy">
       </a>
       <button class="follow-mini ${on ? 'on' : ''}" data-follow="${c.id}" aria-label="${esc(c.name)} 팔로우" title="${on ? '팔로우 취소' : '팔로우'}">
         ${icon(on ? 'check' : 'plus', 12)}
@@ -242,7 +243,7 @@
     return `<section class="hero">
       <div class="hero-main" id="heroMain">
         ${D.HERO.map((h, i) => `<div class="slide ${i === 0 ? 'on' : ''}" data-slide="${i}">
-          <img src="assets/banners/${h.art}.svg" alt="${esc(h.title)}">
+          <img src="assets/banners/${h.art}.svg${ASSET_V}" alt="${esc(h.title)}">
           <div class="hero-shade"></div>
           <div class="hero-copy">
             <span class="hero-eyebrow">${esc(h.eyebrow)}</span>
@@ -257,7 +258,7 @@
       </div>
       <div class="hero-side">
         ${D.SUB_BANNERS.map((b) => `<a class="hero-sub" href="${b.href}">
-          <img src="assets/banners/${b.art}.svg" alt="${esc(b.title)}">
+          <img src="assets/banners/${b.art}.svg${ASSET_V}" alt="${esc(b.title)}">
           <div class="hs-shade"></div>
           <span class="hs-live">이벤트</span>
           <div class="hs-copy">
@@ -333,7 +334,7 @@
       const c = D.creatorById(w.creator);
       return `<a class="hot-row" href="#/play/${w.id}">
         <span class="hot-rank">${i + 1}</span>
-        <span class="hot-thumb"><img src="assets/covers/${w.cover}.svg" alt="" loading="lazy"></span>
+        <span class="hot-thumb"><img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="" loading="lazy"></span>
         <span class="hot-info">
           <span class="hot-title">${esc(w.title)}</span>
           <span class="hot-creator">${esc(c ? c.name : '')}</span>
@@ -408,7 +409,7 @@
       const c = D.creatorById(w.creator);
       return `<a class="hot-row" href="#/play/${w.id}">
         <span class="hot-rank">${i + 1}</span>
-        <span class="hot-thumb"><img src="assets/covers/${w.cover}.svg" alt="" loading="lazy"></span>
+        <span class="hot-thumb"><img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="" loading="lazy"></span>
         <span class="hot-info">
           <span class="hot-title">${esc(w.title)}</span>
           <span class="hot-creator">${esc(c ? c.name : '')}</span>
@@ -455,7 +456,7 @@
         ${D.CREATORS.map((c) => {
           const on = state.follows.includes(c.id);
           return `<div class="creator-card">
-            <a class="creator-avatar" href="#/creator/${c.id}"><img src="assets/avatars/${c.avatar}.svg" alt="${esc(c.name)}"></a>
+            <a class="creator-avatar" href="#/creator/${c.id}"><img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="${esc(c.name)}"></a>
             <div class="cc-info">
               <a class="cc-name" href="#/creator/${c.id}">${esc(c.name)}</a>
               <div class="cc-tag">${esc(c.tagline)}</div>
@@ -473,7 +474,7 @@
     const on = state.follows.includes(c.id);
     return `${pageHead('크리에이터', c.tagline, '크리에이터')}
       <div class="cd-hero">
-        <div class="creator-avatar"><img src="assets/avatars/${c.avatar}.svg" alt="${esc(c.name)}"></div>
+        <div class="creator-avatar"><img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="${esc(c.name)}"></div>
         <div class="cd-info">
           <div class="cd-name">${esc(c.name)}</div>
           <div class="cd-tag">${esc(c.tagline)}</div>
@@ -652,7 +653,7 @@
       ${creators.length ? `<section class="section" style="margin-top:6px">
         <h2 class="section-title" style="margin-bottom:14px"><span class="dot"></span>채널</h2>
         <div class="creator-grid">${creators.map((c) => `<a class="creator-card" href="#/creator/${c.id}">
-          <div class="creator-avatar"><img src="assets/avatars/${c.avatar}.svg" alt=""></div>
+          <div class="creator-avatar"><img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt=""></div>
           <div class="cc-info"><div class="cc-name">${esc(c.name)}</div><div class="cc-tag">${esc(c.tagline)}</div></div>
         </a>`).join('')}</div>
       </section>` : ''}
@@ -692,7 +693,7 @@
       <div class="play-grid">
         <div>
           <div class="stage" id="stage">
-            <img class="stage-bg" src="assets/covers/${w.cover}.svg" alt="">
+            <img class="stage-bg" src="assets/covers/${w.cover}.svg${ASSET_V}" alt="">
             <div class="stage-shade"></div>
             <div class="stage-top">
               <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)} · ${ep.n}화</span>
@@ -720,7 +721,7 @@
             <h1>${esc(w.title)}</h1>
             <div class="play-sub">${D.genreById(w.genre).name} · ${w.type} · 전 ${w.episodes.length}화 · ${ep.title}</div>
             <div class="play-creator-row">
-              <a class="pc-avatar" href="#/creator/${c.id}"><img src="assets/avatars/${c.avatar}.svg" alt=""></a>
+              <a class="pc-avatar" href="#/creator/${c.id}"><img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt=""></a>
               <div>
                 <a class="pc-name" href="#/creator/${c.id}">${esc(c.name)}</a>
                 <div class="pc-fans">팔로워 ${fmtNum(c.followers + (followed ? 1 : 0))}명</div>
@@ -767,7 +768,7 @@
             ${w.episodes.map((e, i) => {
               const open = e.price === 0 || state.unlocks[`${w.id}:${e.n}`];
               return `<button class="ep-item ${i === epIdx ? 'on' : ''} ${open ? '' : 'locked'}" data-ep="${i}" type="button">
-                <span class="ep-thumb"><img src="assets/covers/${w.cover}.svg" alt=""></span>
+                <span class="ep-thumb"><img src="assets/covers/${w.cover}.svg${ASSET_V}" alt=""></span>
                 <span class="ep-info">
                   <span class="ep-title">${esc(e.title)}</span>
                   <span class="ep-meta">
@@ -1094,12 +1095,12 @@
         <div class="auth-divider">또는 체험 계정으로 바로 시작</div>
         <div class="demo-list">
           <button class="demo-btn" data-demo="byeol">
-            <span class="db-av"><img src="assets/avatars/byeolbam.svg" alt=""></span>
+            <span class="db-av"><img src="assets/avatars/byeolbam.svg${ASSET_V}" alt=""></span>
             <span><span class="db-t">별빛여행자</span><span class="db-s">보유 코인 500 · 좋아요 0</span></span>
             <span class="db-go">체험하기</span>
           </button>
           <button class="demo-btn" data-demo="bam">
-            <span class="db-av"><img src="assets/avatars/dalbit.svg" alt=""></span>
+            <span class="db-av"><img src="assets/avatars/dalbit.svg${ASSET_V}" alt=""></span>
             <span><span class="db-t">밤의산책자</span><span class="db-s">보유 코인 1,200 · 출석 3일</span></span>
             <span class="db-go">체험하기</span>
           </button>
@@ -1149,7 +1150,7 @@
     return `${pageHead('내 서재', state.loggedIn ? `${state.name} 님의 서재입니다.` : '로그인하면 서재가 저장됩니다.', '내 서재')}
       <div class="my-grid">
         <div class="my-card">
-          <div class="my-avatar"><img src="assets/avatars/${state.avatar}.svg" alt=""></div>
+          <div class="my-avatar"><img src="assets/avatars/${state.avatar}.svg${ASSET_V}" alt=""></div>
           <div class="my-name">${esc(state.loggedIn ? state.name : '게스트')}</div>
           <div class="my-role">${state.loggedIn ? '전연령 청취자 · 체험 계정' : '로그인하고 코인을 받아보세요'}</div>
           <div class="my-stats">
@@ -1214,7 +1215,7 @@
     const liked = state.shortsLikes.includes(s.id);
     $('#shortsModal').innerHTML = `
       <div class="sm-stage">
-        <img src="assets/shorts/${s.art}.svg" alt="${esc(s.title)}">
+        <img src="assets/shorts/${s.art}.svg${ASSET_V}" alt="${esc(s.title)}">
         <div class="sm-shade"></div>
         <div class="sm-top">
           <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)}</span>
@@ -1470,11 +1471,11 @@
       drop.innerHTML = `<div class="sd-head">‘${esc(q)}’ 검색 결과</div>` +
         (res.length || cr.length ? '' : '<div class="sd-empty">일치하는 작품이 없습니다</div>') +
         res.map((w) => `<a class="sd-item" href="#/play/${w.id}">
-          <img src="assets/covers/${w.cover}.svg" alt="">
+          <img src="assets/covers/${w.cover}.svg${ASSET_V}" alt="">
           <span><span class="t">${esc(w.title)}</span><br><span class="m">${esc(D.creatorById(w.creator).name)} · ${D.genreById(w.genre).name}</span></span>
         </a>`).join('') +
         cr.map((c) => `<a class="sd-item" href="#/creator/${c.id}">
-          <img src="assets/avatars/${c.avatar}.svg" alt="" style="width:32px;height:32px;border-radius:50%">
+          <img src="assets/avatars/${c.avatar}.svg${ASSET_V}" alt="" style="width:32px;height:32px;border-radius:50%">
           <span><span class="t">${esc(c.name)}</span><br><span class="m">채널 · 팔로워 ${fmtNum(c.followers)}명</span></span>
         </a>`).join('') +
         `<a class="sd-item" href="#/search?q=${encodeURIComponent(q)}" style="justify-content:center;color:var(--pink-2);font-size:12px;font-weight:700">전체 결과 보기</a>`;
