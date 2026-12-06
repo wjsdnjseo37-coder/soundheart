@@ -704,7 +704,8 @@ def api_chat_send(body: dict, sh_sid: str | None = Cookie(default=None)):
                                   "char_name": cname, "role": "c", "narr": out.get("n", ""),
                                   "text": out["t"], "source": out.get("source", "gemini"),
                                   "created_at": now_iso()})
-        s.x("UPDATE sh_char_affinity SET value=MIN(100, value+4) WHERE user_id=? AND char_id=?", [uid, cid])
+        s.x("UPDATE sh_char_affinity SET value = CASE WHEN value+4 > 100 THEN 100 ELSE value+4 END "
+            "WHERE user_id=? AND char_id=?", [uid, cid])
         return {"ok": True, "reply": {"n": out.get("n", ""), "t": out["t"]},
                 "chips": out.get("chips") or [], "source": out.get("source", "gemini")}
     return {"ok": True, "reply": None, "source": "fallback"}
