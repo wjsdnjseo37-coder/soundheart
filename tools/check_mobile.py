@@ -232,6 +232,13 @@ def main():
             page.click("#stPublish")
             page.wait_for_timeout(4000)
             studio_works = page.evaluate("fetch('/api/works').then(r=>r.json()).then(j=>j.works.map(w=>w.title))")
+            # 시험으로 올린 작품은 실제 목록에서 내린다(라이브 목록을 깨끗하게)
+            studio_cleanup = page.evaluate("""async () => {
+              const mine = (window.SH_APP.state.artistWorks || []);
+              if (!mine.length) return 'none';
+              const r = await fetch('/api/works/' + encodeURIComponent(mine[0].id), {method:'DELETE', credentials:'same-origin'});
+              return r.status;
+            }""")
             shot(page, "13b-studio-work")
 
             # 라이트 모드 · 검색
@@ -250,7 +257,7 @@ def main():
                 "chat_sessions_chars": saved_reviews,
                 "ai_reply": ai_note,
                 "live_feed_excerpt": feed[:160],
-                "studio_works": studio_works,
+                "studio_works": studio_works, "studio_cleanup": studio_cleanup,
                 "tts": tts, "tts_play": tts_play, "player_voice": player_voice, "chat_voice": chat_voice,
                 "console_errors": errors,
                 "request_failures": [f for f in netfails if "favicon" not in f],
