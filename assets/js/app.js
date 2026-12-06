@@ -1071,9 +1071,12 @@
     const t = todayISO();
     const att = state.attendance;
     if (att.last === t) { toast('오늘은 이미 출석했어요'); return; }
+    const yd = new Date(); yd.setDate(yd.getDate() - 1);
+    const yISO = `${yd.getFullYear()}-${String(yd.getMonth() + 1).padStart(2, '0')}-${String(yd.getDate()).padStart(2, '0')}`;
+    const continuous = att.last === yISO;
     att.last = t;
     att.days = [...new Set([...att.days, t])].slice(-30);
-    att.streak = (att.streak || 0) + 1;
+    att.streak = continuous ? (att.streak || 0) + 1 : 1;
     let got = 30;
     if (att.streak % 7 === 0) got += 100;
     state.coins += got;
