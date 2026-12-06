@@ -1,7 +1,7 @@
 /* 사운드하트 — 앱 라우터 · 화면 · 플레이어 */
 (() => {
   'use strict';
-  const ASSET_V = '?v=8';
+  const ASSET_V = '?v=9';
   const D = window.SH_DATA;
   const A = window.SH_AUDIO;
   const $ = (s, r = document) => r.querySelector(s);
@@ -517,7 +517,7 @@
             ${days.map((d) => `<div class="day ${d.done ? 'done' : ''} ${d.today ? 'today' : ''}">
               ${d.today ? '<span class="d-today-tag">오늘</span>' : ''}
               <span class="d-label">${d.label}</span>
-              <span class="d-coin">${d.done ? '✓' : '+30'}</span>
+              <span class="d-coin">${d.done ? '✓' : (d.today ? '+30' : '–')}</span>
             </div>`).join('')}
           </div>
           <button class="attend-btn" id="attendBtn" ${checkedToday ? 'disabled' : ''}>
