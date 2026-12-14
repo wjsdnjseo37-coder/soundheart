@@ -14,7 +14,7 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import Cookie, FastAPI, HTTPException, Request, Response
@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import ai, content, tts
+from . import adult_content as adult_media
 from .db import KST, new_id, now_iso, store, today_kst
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -31,6 +32,19 @@ GUEST_COINS = 200
 START_COINS = 300
 
 app = FastAPI(title="사운드하트", docs_url=None, redoc_url=None)
+
+
+@app.middleware("http")
+async def _same_origin(request: Request, call_next):
+    """쿠키 세션을 쓰는 상태 변경 요청은 같은 출처에서 온 것만 받습니다(CSRF 방지)."""
+    if request.method in ("POST", "PUT", "DELETE", "PATCH") and request.url.path.startswith("/api/"):
+        origin = request.headers.get("origin") or ""
+        if origin:
+            host = request.headers.get("host") or ""
+            if origin.split("://")[-1].rstrip("/") != host:
+                return JSONResponse({"ok": False, "error": "cross_site_blocked"}, status_code=403)
+    return await call_next(request)
+BUILD = "2026-12-15-adult-dark-1"
 
 
 # ---------------------------------------------------------------- helpers
@@ -55,6 +69,99 @@ def _email_ok(email: str) -> bool:
 
 def _clean(v, limit=200) -> str:
     return re.sub(r"\s+", " ", str(v or "")).strip()[:limit]
+
+
+# ---------------------------------------------------------------- 성인인증(19+)
+ADULT_AGE = 19
+ADULT_VALID_DAYS = 365  # 본인인증 유효기간 1년 — 만료되면 다시 인증
+
+
+def _parse_birth(v) -> str | None:
+    """'1991-03-14' · '19910314' · '1991.03.14' 만 받습니다(그 외 문자 거부)."""
+    m = re.fullmatch(r"(\d{4})[-./]?(\d{2})[-./]?(\d{2})", str(v or "").strip())
+    if not m:
+        return None
+    y, mo, dy = (int(x) for x in m.groups())
+    try:
+        d = date(y, mo, dy)
+    except ValueError:
+        return None
+    if d.year < 1900 or d > datetime.now(KST).date():
+        return None
+    return d.isoformat()
+
+
+def _age_of(birth: str) -> int:
+    b = datetime.strptime(birth, "%Y-%m-%d").date()
+    t = datetime.now(KST).date()
+    return t.year - b.year - ((t.month, t.day) < (b.month, b.day))
+
+
+def _mask_birth(birth: str | None) -> str:
+    """DB에는 생년월일 전체를 남기지 않고 일(day)을 가립니다. 1991-03-14 → 1991.03.**"""
+    if not birth:
+        return ""
+    try:
+        d = datetime.strptime(str(birth)[:10], "%Y-%m-%d")
+    except Exception:
+        return ""
+    return f"{d.year}.{d.month:02d}.**"
+
+
+def _require_provider() -> bool:
+    """실서비스에서 '생년월일 자기신고'를 막고 본인인증사 연동만 인정하려면 SH_ADULT_REQUIRE_PROVIDER=1."""
+    return (os.environ.get("SH_ADULT_REQUIRE_PROVIDER") or "").strip() == "1"
+
+
+def _adult_state(user: dict | None) -> dict:
+    """사용자의 19+ 인증 상태. 인증일로부터 1년이 지나면 만료로 봅니다."""
+    if not user:
+        return {"verified": False, "age": None, "birth": "", "method": "",
+                "verifiedAt": "", "expiresAt": ""}
+    ok = bool(user.get("adult_ok"))
+    at = user.get("adult_at") or ""
+    valid, expires = False, ""
+    if ok and at:
+        try:
+            exp = datetime.fromisoformat(at) + timedelta(days=ADULT_VALID_DAYS)
+            expires = exp.date().isoformat()
+            valid = datetime.now(KST) <= exp
+        except Exception:
+            valid = False
+    birth = user.get("birth") or ""
+    # 나이는 인증 시점에 계산해 adult_age 로 보관합니다(생년월일 원본은 저장하지 않음).
+    try:
+        age = int(user.get("adult_age")) if user.get("adult_age") is not None else None
+    except Exception:
+        age = None
+    if age is None and re.match(r"^\d{4}-\d{2}-\d{2}$", birth):
+        age = _age_of(birth)
+    if valid and _require_provider() and (user.get("adult_method") or "") != "provider":
+        valid = False
+    return {"verified": valid, "age": age, "birth": _mask_birth(birth) if birth and "**" not in birth else birth,
+            "method": (user.get("adult_method") or "") if valid else "",
+            "verifiedAt": (at or "")[:10] if valid else "", "expiresAt": expires if valid else ""}
+
+
+_BANNED = ("섹스", "성관계", "야한", "노출 신", "자위", "음란", "포르노", "야동", "강간", "성폭행",
+           "미성년", "초등학생", "중학생과", "신음", "애액", "정사")
+
+
+def _blocked_text(*parts) -> bool:
+    hay = " ".join(str(x or "") for x in parts).lower()
+    return any(b in hay for b in _BANNED)
+
+
+def _adult_ok(user: dict | None) -> bool:
+    return bool(_adult_state(user).get("verified"))
+
+
+def _work_is_adult(work_id: str) -> bool:
+    """서버 전용 19+ 카탈로그와 스튜디오 작품의 adult 플래그를 모두 봅니다."""
+    if any(w["id"] == work_id for w in adult_media.WORKS):
+        return True
+    row = store().one("SELECT adult FROM sh_works WHERE id=?", [work_id])
+    return bool(row and int(row.get("adult") or 0))
 
 
 def user_of(sid: str | None) -> dict | None:
@@ -212,7 +319,12 @@ def me_payload(user: dict) -> dict:
     rows = s.q(
         "SELECT r.*, u.name AS user_name FROM sh_reviews r JOIN sh_users u ON u.id=r.user_id "
         "ORDER BY r.created_at DESC LIMIT 300", [])
+    adult_ids = {w["id"] for w in official_adult()}
+    adult_ids |= {r["id"] for r in s.q("SELECT id FROM sh_works WHERE COALESCE(adult,0)=1")}
+    viewer_adult = _adult_ok(user)
     for r in rows:
+        if r["work_id"] in adult_ids and not viewer_adult:
+            continue
         reviews.setdefault(r["work_id"], []).append({
             "id": r["id"], "name": r["user_name"], "stars": int(r["stars"]), "text": r["body"],
             "date": (r["created_at"] or "")[:10], "mine": r["user_id"] == uid,
@@ -231,7 +343,8 @@ def me_payload(user: dict) -> dict:
     events = _events(uid)
     return {
         "user": {"id": uid, "name": user["name"], "avatar": user["avatar"] or "byeolbam",
-                 "coins": _coins_of(uid), "email": user["email"], "guest": bool(user["is_guest"])},
+                 "coins": _coins_of(uid), "email": user["email"], "guest": bool(user["is_guest"]),
+                 "adult": _adult_state(user)},
         "attendance": {"last": days[-1] if days else None, "streak": _streak(days), "days": days},
         "likes": likes, "follows": follows, "shortsLikes": shorts, "unlocks": unlocks,
         "reviews": reviews, "comments": comments,
@@ -241,7 +354,7 @@ def me_payload(user: dict) -> dict:
                  "settings": (st.get("chat") or {}).get("settings") or {},
                  "commentLikes": {}},
         "gifts": _gifts(uid), "events": events, "usedCoupons": used_coupons,
-        "artistWorks": _user_works(uid),
+        "artistWorks": _user_works(uid, viewer_adult),
         "stats": {
             "messages": int((s.one("SELECT COUNT(*) AS n FROM sh_chat_msgs WHERE user_id=?", [uid]) or {"n": 0})["n"]),
             "sessions": int((s.one("SELECT COUNT(*) AS n FROM sh_chat_sessions WHERE user_id=?", [uid]) or {"n": 0})["n"]),
@@ -260,17 +373,23 @@ def _events(uid: str) -> list[dict]:
     return out
 
 
-def _user_works(uid: str) -> list[dict]:
+def _user_works(uid: str, adult_ok: bool = False) -> list[dict]:
+    """내가 올린 작품. 19+ 작품은 인증이 없으면 본문(body)을 비워서 돌려줍니다(관리용 메타만)."""
     s = store()
     rows = s.q("SELECT * FROM sh_works WHERE user_id=? ORDER BY created_at DESC", [uid])
     out = []
     for r in rows:
+        adult = bool(int(r.get("adult") or 0))
+        hide = adult and not adult_ok
         eps = s.q("SELECT n, title, body, minutes FROM sh_episodes WHERE work_id=? ORDER BY n", [r["id"]])
         out.append({
-            "id": r["id"], "title": r["title"], "genre": r["genre"] or "healing", "desc": r["summary"] or "",
+            "id": r["id"], "title": r["title"], "genre": r["genre"] or "asmr",
+            "desc": "" if hide else (r["summary"] or ""),
             "cover": r["cover"] or "after-spring-rain", "author": r["author"] or "",
+            "adult": adult, "locked": hide,
             "createdAt": _ts(r["created_at"]),
-            "episodes": [{"n": e["n"], "title": e["title"], "body": e["body"] or "",
+            "episodes": [{"n": e["n"], "title": e["title"],
+                          "body": "" if hide else (e["body"] or ""),
                           "minutes": int(e["minutes"] or 10)} for e in eps],
         })
     return out
@@ -293,6 +412,8 @@ def health():
     except Exception:
         n, db_ok = 0, False
     return {"ok": True, "db": "postgres" if s.is_pg else "sqlite", "db_ok": db_ok, "users": int(n),
+            "build": BUILD, "adult": {"age": ADULT_AGE, "validDays": ADULT_VALID_DAYS,
+                                     "provider": _adult_provider_name()},
             "ai": {"enabled": ai.enabled(), "model": ai.model_name(),
                    "relay": ai.base_url() != ai.GEMINI_BASE},
             "tts": tts.stats()}
@@ -360,7 +481,7 @@ def api_me(sh_sid: str | None = Cookie(default=None)):
     data = me_payload(u)
     data["ok"] = True
     data["loggedIn"] = True
-    return data
+    return JSONResponse(data, headers={"Cache-Control": "private, no-store"})
 
 
 @app.post("/api/auth/guest")
@@ -439,6 +560,162 @@ def api_logout(response: Response, sh_sid: str | None = Cookie(default=None)):
         store().x("DELETE FROM sh_sessions WHERE token=?", [sh_sid])
     response.delete_cookie(COOKIE)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- 성인인증 (19+ 게이트)
+@app.get("/api/adult/status")
+def api_adult_status(sh_sid: str | None = Cookie(default=None)):
+    """지금 세션의 19+ 인증 상태. 로그인 전이면 미인증입니다."""
+    u = user_of(sh_sid)
+    return JSONResponse({"ok": True, "loggedIn": bool(u), "adult": _adult_state(u),
+                         "provider": _adult_provider_name(), "age": ADULT_AGE},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/adult/verify")
+def api_adult_verify(body: dict, sh_sid: str | None = Cookie(default=None)):
+    """생년월일 + 약관 동의로 만 19세 이상을 확인하고 세션·DB에 남깁니다.
+
+    - 만 19세 미만이면 403과 함께 거절하고, 시도 기록을 sh_adult_verify 에 남깁니다.
+    - DB에는 생년월일의 '일'을 가린 값만 남깁니다(1991.03.**).
+    """
+    u = require_user(sh_sid)
+    if not _rate_ok(u["id"], limit=8, window=600):
+        raise HTTPException(429, "성인인증 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요")
+    if _require_provider():
+        raise HTTPException(403, "이 서비스는 본인인증사를 통한 성인인증만 지원합니다")
+    agree = body.get("agree") is True          # 문자열 "false" 등을 참으로 읽지 않습니다
+    terms = body.get("terms") is True
+    if not agree or not terms:
+        raise HTTPException(400, "만 19세 이상 확인과 이용약관·개인정보 동의가 필요합니다")
+    birth = _parse_birth(body.get("birth"))
+    if not birth:
+        raise HTTPException(400, "생년월일을 정확히 입력해 주세요")
+    age = _age_of(birth)
+    s = store()
+    rec = {"id": new_id(), "user_id": u["id"], "birth": _mask_birth(birth), "age": age,
+           "method": "birth", "result": "ok", "provider": "birth", "created_at": now_iso()}
+    if age < ADULT_AGE:
+        rec["result"] = "denied"
+        s.insert("sh_adult_verify", rec)
+        raise HTTPException(403, f"만 {ADULT_AGE}세 미만은 19+ 전용 콘텐츠를 이용할 수 없습니다")
+    s.insert("sh_adult_verify", rec)
+    # 생년월일 원본은 남기지 않습니다 — 가린 값과 인증 시점의 만 나이만 보관(고지와 일치).
+    s.x("UPDATE sh_users SET birth=?, adult_ok=1, adult_at=?, adult_method=?, adult_age=? WHERE id=?",
+        [_mask_birth(birth), datetime.now(KST).isoformat(timespec="seconds"), "birth", age, u["id"]])
+    row = s.one("SELECT * FROM sh_users WHERE id=?", [u["id"]])
+    return JSONResponse({"ok": True, "adult": _adult_state(row)},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/adult/provider")
+def api_adult_provider(body: dict, sh_sid: str | None = Cookie(default=None)):
+    """실제 서비스용 본인인증(PASS·NICE·KCB 등) 결과를 받는 연동 자리.
+
+    인증사가 `SH_ADULT_PROVIDER_SECRET` 으로 서명한 결과를 넘기면 인증을 완료합니다.
+    payload = {"birth": "1991-03-14", "name": "홍길동", "di": "...", "ci": "...", "result": "success", "txid": "..."}
+    signature = HMAC-SHA256(secret, JSON(payload, sort_keys=True, separators=(',',':')))
+    """
+    u = require_user(sh_sid)
+    secret = os.environ.get("SH_ADULT_PROVIDER_SECRET") or ""
+    if not secret:
+        raise HTTPException(503, "본인인증사 연동이 아직 설정되지 않았습니다(SH_ADULT_PROVIDER_SECRET)")
+    payload = body.get("payload") or {}
+    sig = str(body.get("signature") or "").lower()
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    calc = hmac.new(secret.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not sig or not hmac.compare_digest(calc, sig):
+        raise HTTPException(401, "본인인증 서명이 올바르지 않습니다")
+    if payload.get("result") != "success":
+        raise HTTPException(400, "본인인증이 완료되지 않았습니다")
+    # 이 계정이 발급받은 일회용 ticket 인지 확인(재사용·타계정 사용 차단)
+    ticket = str(payload.get("ticket") or "")
+    trow = store().one("SELECT * FROM sh_adult_ticket WHERE ticket=? AND user_id=?", [ticket, u["id"]]) if ticket else None
+    if not trow or int(trow.get("used") or 0):
+        raise HTTPException(400, "본인인증 요청이 올바르지 않거나 이미 사용되었습니다")
+    try:
+        issued = datetime.fromisoformat(trow["created_at"])
+        if datetime.now(KST) - issued > timedelta(minutes=15):
+            raise HTTPException(400, "본인인증 요청이 만료되었습니다. 다시 시도해 주세요")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "본인인증 요청 시각을 확인할 수 없습니다")
+    # 동시 요청에도 1회만 — 조건부 UPDATE 로 원자적으로 소비
+    if store().x("UPDATE sh_adult_ticket SET used=1 WHERE ticket=? AND used=0", [ticket]) != 1:
+        raise HTTPException(400, "본인인증 요청이 올바르지 않거나 이미 사용되었습니다")
+    birth = _parse_birth(payload.get("birth"))
+    if not birth:
+        raise HTTPException(400, "본인인증 결과에 생년월일이 없습니다")
+    age = _age_of(birth)
+    s = store()
+    s.insert("sh_adult_verify", {"id": new_id(), "user_id": u["id"], "birth": _mask_birth(birth),
+                                 "age": age, "method": "provider", "result": "ok" if age >= ADULT_AGE else "denied",
+                                 "provider": str(payload.get("provider") or "external")[:20],
+                                 "created_at": now_iso()})
+    if age < ADULT_AGE:
+        raise HTTPException(403, f"만 {ADULT_AGE}세 미만은 19+ 전용 콘텐츠를 이용할 수 없습니다")
+    s.x("UPDATE sh_users SET birth=?, adult_ok=1, adult_at=?, adult_method=?, adult_age=? WHERE id=?",
+        [_mask_birth(birth), datetime.now(KST).isoformat(timespec="seconds"), "provider", age, u["id"]])
+    row = s.one("SELECT * FROM sh_users WHERE id=?", [u["id"]])
+    return JSONResponse({"ok": True, "adult": _adult_state(row)},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/adult/revoke")
+def api_adult_revoke(sh_sid: str | None = Cookie(default=None)):
+    """19+ 인증을 해제합니다(계정 전체 — 다음에 보려면 다시 인증)."""
+    u = require_user(sh_sid)
+    s = store()
+    s.x("UPDATE sh_users SET adult_ok=0, adult_at=NULL, adult_method=NULL WHERE id=?", [u["id"]])
+    s.x("UPDATE sh_adult_ticket SET used=1 WHERE user_id=? AND used=0", [u["id"]])
+    s.insert("sh_adult_verify", {"id": new_id(), "user_id": u["id"], "birth": "", "age": None,
+                                 "method": "revoke", "result": "revoked", "provider": "",
+                                 "created_at": now_iso()})
+    return JSONResponse({"ok": True, "adult": _adult_state(None)},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/adult/challenge")
+def api_adult_challenge(sh_sid: str | None = Cookie(default=None)):
+    """본인인증사로 넘길 일회용 ticket 을 발급합니다(15분 유효, 계정에 묶임).
+
+    실제 연동 순서: 이 ticket 을 인증사 요청에 실어 보내고, 인증사가 서명해 돌려준 결과를
+    `POST /api/adult/provider` 로 받습니다.
+    """
+    u = require_user(sh_sid)
+    ticket = secrets.token_urlsafe(18)
+    store().insert("sh_adult_ticket", {"ticket": ticket, "user_id": u["id"],
+                                       "created_at": now_iso(), "used": 0})
+    return JSONResponse({"ok": True, "ticket": ticket, "expiresIn": 900,
+                         "provider": _adult_provider_name()},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/api/adult/works")
+def api_adult_works(sh_sid: str | None = Cookie(default=None)):
+    """19+ 전용 작품 목록 — 성인인증을 마친 세션에만 내려줍니다.
+
+    정적 번들에는 이 작품들의 제목·소개·대사가 없습니다. 미인증 세션에는 표지 이름만 준다.
+    """
+    u = user_of(sh_sid)
+    if not _adult_ok(u):
+        return JSONResponse({"ok": True, "works": [], "locked": True, "teasers": content_teasers()},
+                            headers={"Cache-Control": "private, no-store"})
+    return JSONResponse({"ok": True, "works": official_adult(), "locked": False},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+def official_adult() -> list[dict]:
+    return adult_media.catalog()
+
+
+def content_teasers() -> list[dict]:
+    return adult_media.teasers()
+
+
+def _adult_provider_name() -> str:
+    return "external" if (os.environ.get("SH_ADULT_PROVIDER_SECRET") or "") else "birth"
 
 
 # ---------------------------------------------------------------- state sync
@@ -611,6 +888,11 @@ def api_spend(body: dict, sh_sid: str | None = Cookie(default=None)):
     coins = _coins_of(u["id"])
     if coins < amount:
         raise HTTPException(402, "코인이 부족해요")
+    # 19+ 전용 작품의 해금·구매는 성인인증을 마친 계정만
+    if kind in ("episode", "work") and ref:
+        wid = ref.split(":")[0]
+        if _work_is_adult(wid) and not _adult_ok(u):
+            raise HTTPException(403, "19+ 전용 작품은 성인인증 후 이용할 수 있습니다")
     coins = _add_coins(u["id"], -amount, kind, ref)
     if kind == "episode" and ref:
         wid, ep = (ref.rsplit(":", 1) + ["1"])[:2] if ":" in ref else (ref, "1")
@@ -623,6 +905,8 @@ def api_spend(body: dict, sh_sid: str | None = Cookie(default=None)):
 @app.get("/api/works/{work_id}/reviews")
 def api_reviews(work_id: str, sh_sid: str | None = Cookie(default=None)):
     u = user_of(sh_sid)
+    if _work_is_adult(work_id) and not _adult_ok(u):
+        raise HTTPException(403, "19+ 전용 작품은 성인인증 후 이용할 수 있습니다")
     uid = u["id"] if u else ""
     rows = store().q(
         "SELECT r.*, u.name AS user_name FROM sh_reviews r JOIN sh_users u ON u.id=r.user_id "
@@ -635,6 +919,8 @@ def api_reviews(work_id: str, sh_sid: str | None = Cookie(default=None)):
 @app.post("/api/works/{work_id}/reviews")
 def api_add_review(work_id: str, body: dict, sh_sid: str | None = Cookie(default=None)):
     u = require_user(sh_sid)
+    if _work_is_adult(work_id) and not _adult_ok(u):
+        raise HTTPException(403, "19+ 전용 작품은 성인인증 후 이용할 수 있습니다")
     text = _clean(body.get("body"), 400)
     if len(text) < 2:
         raise HTTPException(400, "리뷰 내용을 조금 더 적어 주세요")
@@ -846,13 +1132,19 @@ def api_create_work(body: dict, sh_sid: str | None = Cookie(default=None)):
     episodes = body.get("episodes") or []
     if not isinstance(episodes, list) or not episodes:
         raise HTTPException(400, "1화 이상 등록해 주세요")
+    adult = body.get("adult") is True
+    if adult and not _adult_ok(u):
+        raise HTTPException(403, "19+ 전용 작품을 올리려면 먼저 성인인증을 마쳐 주세요")
+    if _blocked_text(title, body.get("desc"), *[e.get("body") for e in episodes if isinstance(e, dict)]):
+        raise HTTPException(400, "노골적인 성적 표현이 포함된 작품은 올릴 수 없습니다")
     s = store()
     wid = "u" + new_id()[:12]
     s.insert("sh_works", {"id": wid, "user_id": u["id"], "title": title,
-                          "genre": _clean(body.get("genre"), 20) or "healing",
+                          "genre": _clean(body.get("genre"), 20) or "asmr",
                           "summary": _clean(body.get("desc"), 300),
                           "cover": _clean(body.get("cover"), 40) or "after-spring-rain",
                           "author": _clean(body.get("author"), 20) or u["name"],
+                          "adult": 1 if adult else 0,
                           "created_at": now_iso()})
     for i, ep in enumerate(episodes[:20], start=1):
         t = _clean(ep.get("title"), 40)
@@ -862,7 +1154,7 @@ def api_create_work(body: dict, sh_sid: str | None = Cookie(default=None)):
                                  "body": _clean(ep.get("body"), 4000),
                                  "minutes": max(1, min(60, int(ep.get("minutes") or 8))),
                                  "created_at": now_iso()})
-    return {"ok": True, "work": [w for w in _user_works(u["id"]) if w["id"] == wid][0]}
+    return {"ok": True, "work": [w for w in _user_works(u["id"], _adult_ok(u)) if w["id"] == wid][0]}
 
 
 @app.delete("/api/works/{work_id}")
@@ -894,15 +1186,19 @@ def api_admin_delete_work(work_id: str, request: Request):
 
 
 @app.get("/api/works")
-def api_works_list():
+def api_works_list(sh_sid: str | None = Cookie(default=None)):
+    """스튜디오 작품 목록. 19+ 작품은 성인인증을 마친 세션에만 내려줍니다."""
+    adult_ok = _adult_ok(user_of(sh_sid))
     s = store()
+    where = "" if adult_ok else "WHERE COALESCE(w.adult,0)=0 "
     rows = s.q("SELECT w.*, u.name AS user_name FROM sh_works w JOIN sh_users u ON u.id=w.user_id "
-               "ORDER BY w.created_at DESC LIMIT 60")
+               + where + "ORDER BY w.created_at DESC LIMIT 60")
     out = []
     for r in rows:
         eps = s.q("SELECT n, title, body, minutes FROM sh_episodes WHERE work_id=? ORDER BY n", [r["id"]])
-        out.append({"id": r["id"], "title": r["title"], "genre": r["genre"] or "healing",
+        out.append({"id": r["id"], "title": r["title"], "genre": r["genre"] or "asmr",
                     "desc": r["summary"] or "", "cover": r["cover"], "author": r["user_name"],
+                    "adult": bool(int(r.get("adult") or 0)),
                     "createdAt": _ts(r["created_at"]),
                     "episodes": [{"n": e["n"], "title": e["title"], "body": e["body"] or "",
                                   "minutes": int(e["minutes"] or 10)} for e in eps]})

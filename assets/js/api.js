@@ -141,10 +141,20 @@ window.SH_API = (() => {
   async function publishWork(body) { await ensure(); return call('/api/works', { method: 'POST', body }); }
   async function listWorks() { if (!online()) return []; try { return (await call('/api/works')).works || []; } catch (e) { return []; } }
 
+  // 19+ 성인인증 — 세션(쿠키)과 DB에 남고, 생년월일은 서버가 검증합니다.
+  async function adultStatus() { if (!online()) return null; try { return await call('/api/adult/status'); } catch (e) { return null; } }
+  async function adultVerify(birth, agree) {
+    await ensure();
+    return call('/api/adult/verify', { method: 'POST', body: { birth, agree: !!agree, terms: !!agree } });
+  }
+  async function adultRevoke() { if (!online()) return null; return call('/api/adult/revoke', { method: 'POST' }); }
+  async function adultWorks() { if (!online()) return null; try { return await call('/api/adult/works'); } catch (e) { return null; } }
+
   return {
     boot, ensure, refresh, save, flush, login, register, demo, logout,
     attendance, redeemCoupon, claimGift, joinEvent, spend, chatSend, chatLive, chatRanking, newSession,
     addReview, delReview, addComment, likeComment, publishWork, listWorks,
+    adultStatus, adultVerify, adultRevoke, adultWorks,
     get mode() { return state.mode; },
     get user() { return state.user; },
     online, loggedIn,

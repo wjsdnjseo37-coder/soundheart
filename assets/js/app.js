@@ -16,6 +16,46 @@
   };
   const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
+  // ---------------- 19+ 성인인증 상태 ----------------
+  // 서버(쿠키 세션 + sh_users.adult_ok)가 진짜 상태이고, 이 값은 그 사본입니다.
+  const ADULT_EMPTY = { verified: false, age: null, birth: '', method: '', verifiedAt: '', expiresAt: '' };
+  const adult = () => Object.assign({}, ADULT_EMPTY, (state && state.adult) || {});
+  const adultOn = () => !!adult().verified;
+  function setAdult(a) {
+    state.adult = Object.assign({}, ADULT_EMPTY, a || {});
+    try { localStorage.setItem(SKEY, JSON.stringify(state)); } catch (e) {}
+    paintAgeUI();
+  }
+  function paintAgeUI() {
+    const on = adultOn();
+    document.documentElement.setAttribute('data-adult', on ? 'on' : 'off');
+    const t = $('#ageToggle');
+    if (t) {
+      t.classList.toggle('on', on);
+      t.setAttribute('aria-label', on ? '성인인증 완료 · 19+ 전용관' : '성인인증이 필요한 19+ 전용관');
+      t.setAttribute('title', on ? '성인인증 완료' : '성인인증 후 이용');
+    }
+  }
+  // 19+ 작품은 서버에서 인증 후에만 받아오고(state.adultWorks), 인증 전에는 목록에 섞이지 않습니다.
+  const visWorks = () => D.WORKS.concat(adultOn() ? D.adultWorks() : []);
+  async function loadAdultWorks() {
+    if (!adultOn()) { D.setAdultWorks([]); return []; }
+    let list = null;
+    if (window.SH_API && SH_API.online()) list = await SH_API.adultWorks();
+    if (list && list.ok && Array.isArray(list.works)) D.setAdultWorks(list.works);
+    return D.adultWorks();
+  }
+  function adultTeaserHTML(t) {
+    return `<a class="hp-card is-adult is-locked" href="#/adult">
+      <div class="hp-thumb">
+        <img src="assets/v2/covers/${t.cover}.jpg${ASSET_V}" alt="19+ 전용 작품 표지" loading="lazy">
+        <span class="badge adult">19+</span>
+        <span class="adult-lock">${icon('lock', 18)}<em>성인인증 후 열람</em></span>
+      </div>
+      <div class="hp-title2">19+ 전용 작품</div>
+      <div class="hp-meta2"><span>심야 전용관</span><span>·</span><span>성인인증 필요</span></div>
+    </a>`;
+  }
   // ---------------- icons ----------------
   const IC = {
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/>',
@@ -61,6 +101,7 @@
     likes: [], follows: [], unlocks: {}, reviews: {}, shortsLikes: [],
     attendance: { last: null, streak: 0, days: [] },
     gifts: [], events: [], usedCoupons: [], artistWorks: [], account: null,
+    adult: Object.assign({}, ADULT_EMPTY),
     chat: {
       fav: [], affinity: {}, unlocked: {}, sessions: {}, active: {}, custom: [], comments: {},
       commentLikes: {}, settings: { chips: true, auto: false, voice: false, tone: 'warm' },
@@ -102,6 +143,7 @@
     state.usedCoupons = me.usedCoupons || [];
     state.artistWorks = me.artistWorks || [];
     state.account = me.user;
+    if (me.user.adult) setAdult(me.user.adult);
     if (!state.chat || typeof state.chat !== 'object') state.chat = {};
     const chat = me.chat || {};
     state.chat.affinity = chat.affinity || {};
@@ -152,12 +194,12 @@
       if (D.byId(w.id)) return;
       const dur = String(w.episodes[0].minutes || 8) === '0' ? 480 : (w.episodes[0].minutes || 8) * 60;
       const work = {
-        id: w.id, title: w.title, genre: w.genre || 'healing', type: '음성', creator: 'studio',
+        id: w.id, title: w.title, genre: w.genre || 'asmr', type: '음성', creator: 'studio',
         cover: w.cover || 'after-spring-rain', scene: 'room',
         desc: w.desc || '크리에이터 스튜디오에서 등록한 작품입니다.',
-        tags: ['창작', '스튜디오'], views: 0, likes: 0, dur: dur, price: 0,
-        createdAt: new Date().toISOString().slice(0, 10), badge: 'NEW', studio: true,
-        authorName: w.author || '',
+        tags: w.adult ? ['창작', '스튜디오', '19+'] : ['창작', '스튜디오'], views: 0, likes: 0, dur: dur, price: 0,
+        createdAt: new Date().toISOString().slice(0, 10), badge: w.adult ? '19' : 'NEW', studio: true,
+        adult: !!w.adult, authorName: w.author || '',
         episodes: w.episodes.map((e, i) => ({
           n: e.n, title: e.title, dur: Math.max(60, (e.minutes || 8) * 60), price: 0,
         })),
@@ -182,7 +224,7 @@
     document.documentElement.setAttribute('data-theme', t);
     try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'light' ? '#f4f4f8' : '#0f0f12');
+    if (meta) meta.setAttribute('content', t === 'light' ? '#f4f4f8' : '#08080b');
   }
   applyTheme(localStorage.getItem(THEME_KEY) || 'dark');
   const toggleTheme = () => {
@@ -211,6 +253,7 @@
       { id: 'genres', label: '장르', icon: 'genre', href: '#/genres' },
       { id: 'shorts', label: '쇼츠', icon: 'shorts', href: '#/shorts', pill: 'NEW', pillClass: 'mint' },
       { id: 'chat', label: '채팅', icon: 'chat', href: '#/chat', pill: 'AI', pillClass: '' },
+      { id: 'adult', label: '19+ 전용관', icon: 'lock', href: '#/adult', pill: '19+', pillClass: 'adult' },
       { id: 'discount', label: '할인관', icon: 'coin', href: '#/discount', pill: '~50%', pillClass: 'mint' },
       { id: 'creators', label: '크리에이터', icon: 'creators', href: '#/creators' },
       { id: 'studio', label: '스튜디오', icon: 'mic', href: '#/studio', pill: 'OPEN', pillClass: '' },
@@ -257,13 +300,13 @@
       <div class="drawer-head">
         <a class="brand" href="#/home" style="width:auto">
           <svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-            <path d="M20 34s-12.5-7.6-12.5-16.2C7.5 12.6 11 9.5 15 9.5c2.2 0 4 1.1 5 2.7 1-1.6 2.8-2.7 5-2.7 4 0 7.5 3.1 7.5 8.3C32.5 26.4 20 34 20 34z" fill="#ff2d78"/>
+            <path d="M20 34s-12.5-7.6-12.5-16.2C7.5 12.6 11 9.5 15 9.5c2.2 0 4 1.1 5 2.7 1-1.6 2.8-2.7 5-2.7 4 0 7.5 3.1 7.5 8.3C32.5 26.4 20 34 20 34z" fill="#d9506c"/>
             <path d="M9 17.5v-2.2a11 11 0 0 1 22 0v2.2" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/>
             <rect x="6.6" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff"/>
             <rect x="28.8" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff"/>
           </svg>
           <span class="brand-name" style="font-size:17px">사운드<b>하트</b></span>
-          <span class="brand-tag">전연령</span>
+          <span class="brand-tag">19+</span>
         </a>
         <button class="drawer-close" id="drawerCloseBtn" aria-label="메뉴 닫기">${icon('close', 20)}</button>
       </div>` + itemsHtml(true) + bottom;
@@ -308,15 +351,19 @@
   }
   function cardHTML(w) {
     const c = D.creatorById(w.creator);
-    return `<a class="hp-card" href="#/play/${w.id}">
+    const locked = D.isAdult(w) && !adultOn();
+    const href = locked ? '#/adult' : `#/play/${w.id}`;
+    return `<a class="hp-card${D.isAdult(w) ? ' is-adult' : ''}${locked ? ' is-locked' : ''}" href="${href}">
       <div class="hp-thumb">
         <img src="${COVER(w)}${ASSET_V}" alt="${esc(w.title)} 표지" loading="lazy">
+        ${D.isAdult(w) ? '<span class="badge adult">19+</span>' : ''}
+        ${locked ? `<span class="adult-lock">${icon('lock', 18)}<em>성인인증 후 열람</em></span>` : ''}
         ${badge(w)}
-        ${w.badge ? `<span class="badge new">${w.badge}</span>` : ''}
+        ${w.badge && w.badge !== '19' ? `<span class="badge new">${w.badge}</span>` : ''}
         <span class="hp-dur">${fmtTime(w.dur)}</span>
       </div>
       <div class="hp-title2">${esc(w.title)}</div>
-      <div class="hp-meta2"><span>${esc(c ? c.name : '')}</span><span>·</span><span>조회 ${fmtViews(w.views)}</span></div>
+      <div class="hp-meta2"><span>${esc(c ? c.name : '')}</span><span>·</span><span>${locked ? '19+ 전용' : '조회 ' + fmtViews(w.views)}</span></div>
     </a>`;
   }
   function chatMixHTML(c) {
@@ -378,16 +425,19 @@
 
   function heroHTML() {
     return `<section class="hp-hero" id="hpHero">
-      ${D.HERO.map((h, i) => `<div class="hp-slide ${i === 0 ? 'on' : ''}" data-slide="${i}">
+      ${D.HERO.map((h, i) => {
+        const href = h.adultOnly && !adultOn() ? '#/adult' : `#/play/${h.work}`;
+        return `<div class="hp-slide ${i === 0 ? 'on' : ''}" data-slide="${i}">
         <img src="assets/v2/banners/${h.art}.jpg${ASSET_V}" alt="${esc(h.title)}" ${i === 0 ? '' : 'loading="lazy"'}>
         <div class="hp-shade"></div>
         <div class="hp-copy">
-          <span class="hp-eyebrow">${icon('sparkle', 10)} ${esc(h.eyebrow)}</span>
+          <span class="hp-eyebrow${h.adultOnly ? ' is19' : ''}">${h.adultOnly ? '<b class="e19">19+</b>' : icon('sparkle', 10)} ${esc(h.eyebrow)}</span>
           <h2 class="hp-title">${esc(h.title)}</h2>
           <p class="hp-desc">${esc(h.desc)}</p>
-          <a class="hp-cta" href="#/play/${h.work}">${icon('play', 11)} ${esc(h.cta || '지금 듣기')}</a>
+          <a class="hp-cta" href="${href}">${icon(h.adultOnly && !adultOn() ? 'lock' : 'play', 11)} ${esc(h.cta || '지금 듣기')}</a>
         </div>
-      </div>`).join('')}
+      </div>`;
+      }).join('')}
       <span class="hp-count" id="hpCount">1 / ${D.HERO.length}</span>
       <div class="hp-dots" id="hpDots">${D.HERO.map((_, i) => `<button data-dot="${i}" class="${i === 0 ? 'on' : ''}" aria-label="배너 ${i + 1}"></button>`).join('')}</div>
     </section>
@@ -448,7 +498,7 @@
   }
 
   function hotRowHTML(filter, limit = 10) {
-    let list = [...D.WORKS].sort((a, b) => b.views - a.views);
+    let list = [...visWorks()].sort((a, b) => b.views - a.views);
     if (filter === 'voice') list = list.filter((w) => w.type === '음성');
     if (filter === 'ani') list = list.filter((w) => w.type === '애니');
     list = list.slice(0, limit);
@@ -474,7 +524,7 @@
   }
 
   function viewHome() {
-    const fresh = [...D.WORKS].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6);
+    const fresh = [...visWorks()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6);
     const chats = ['seoha', 'doyun', 'haru', 'moa'].map((id) => (window.SH_CHAT_DATA ? SH_CHAT_DATA.CHARACTERS.find((c) => c.id === id) : null)).filter(Boolean);
     // 신작 그리드에 CHAT 카드를 섞는다 (hearheart 특유의 믹스 그리드)
     const mix = [];
@@ -485,13 +535,23 @@
         if (ch) mix.push(chatMixHTML(ch));
       }
     });
-    const hot = [...D.WORKS].sort((a, b) => b.views - a.views).slice(0, 3);
-    const popular = [...D.WORKS].sort((a, b) => b.likes - a.likes).slice(0, 6);
+    const hot = [...visWorks()].sort((a, b) => b.views - a.views).slice(0, 3);
+    const popular = [...visWorks()].sort((a, b) => b.likes - a.likes).slice(0, 6);
+    const adults = D.adultWorks().slice(0, 4);
+    const adultLocked = !adultOn() || !adults.length;
     return `<div class="hp">
       ${heroHTML()}
 
+      <section class="hp-sec hp-adultsec" id="hpAdult">
+        <div class="hp-head">
+          <div><h2><span class="em e19">19+</span>심야 전용관</h2><div class="sub">${adultOn() ? `성인인증 완료 · ${esc(adult().birth || '')} 기준` : '성인인증을 마치면 열리는 어른의 밤'}</div></div>
+          <a class="hp-more" href="#/adult">${adultOn() ? '전체 보기' : '인증하고 열기'} ${icon('next', 12)}</a>
+        </div>
+        <div class="hp-grid">${adultLocked ? D.adultTeasers().slice(0, 4).map(adultTeaserHTML).join('') : adults.map(cardHTML).join('')}</div>
+      </section>
+
       <section class="hp-sec">
-        ${hpHead('따끈따끈 신작', '#/new', '새로 올라온 오디오툰과 대화 카드', '🔥')}
+        ${hpHead('이번 주 신작', '#/new', '새로 올라온 심야 오디오툰과 대화 카드', '🌙')}
         <div class="hp-grid">${mix.join('')}</div>
       </section>
 
@@ -549,11 +609,11 @@
       <footer class="hp-foot">
         <div class="flogo">사운드<b>♥</b></div>
         <div class="flinks">
-          <a href="#/help">이용약관</a><a href="#/help">개인정보처리방침</a><a href="#/notices">청소년 보호정책</a>
-          <a href="#/help">운영정책</a><a href="#/help">고객센터</a>
+          <a href="#/help">이용약관</a><a href="#/help">개인정보처리방침</a><a href="#/help">청소년 보호정책</a>
+          <a href="#/adult">성인인증 정책</a><a href="#/help">고객센터</a>
         </div>
-        <div class="fcomp">사운드하트 · 전연령 ASMR 오디오툰 및 AI 캐릭터 채팅<br>
-        모든 작품과 캐릭터 대화는 건전한 전연령 콘텐츠로 운영됩니다.<br>
+        <div class="fcomp">사운드하트 · 20~40대를 위한 심야 ASMR · 오디오툰 · AI 캐릭터 채팅<br>
+        19+ 전용 작품은 만 19세 이상 성인인증을 마친 계정에만 공개되며, 노골적인 성적 묘사 없이 분위기와 서사 중심으로 제작됩니다.<br>
         © 2026 SoundHeart. All Rights Reserved.</div>
       </footer>
     </div>`;
@@ -622,7 +682,7 @@
   function filterPopular(q, label) {
     const grid = $('#hpPopularGrid'); if (!grid) return;
     const key = (q || '').toLowerCase();
-    let list = [...D.WORKS].sort((a, b) => b.likes - a.likes);
+    let list = [...visWorks()].sort((a, b) => b.likes - a.likes);
     if (key) {
       list = list.filter((w) => {
         const g = D.genreById(w.genre);
@@ -649,7 +709,7 @@
   }
 
   function viewNew() {
-    const list = [...D.WORKS].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const list = [...visWorks()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return `${pageHead('신작', '새로 올라온 이야기부터 천천히 들어보세요.', '신작')}
       <div class="chips" id="newChips">
         <button class="chip on" data-g="all">전체</button>
@@ -658,14 +718,14 @@
       <div class="grid-cards" id="newGrid">${list.map(cardHTML).join('')}</div>${footerHTML()}`;
   }
   function viewSeries() {
-    const list = [...D.WORKS].sort((a, b) => b.episodes.length - a.episodes.length || b.views - a.views);
+    const list = [...visWorks()].sort((a, b) => b.episodes.length - a.episodes.length || b.views - a.views);
     return `${pageHead('시리즈', '회차로 이어지는 오디오툰을 모았습니다. 1화는 언제나 무료예요.', '시리즈')}
       <div class="grid-cards">
         ${list.map((w) => `<div>${cardHTML(w)}<div class="card-meta" style="margin-top:4px">${icon('list', 11)} 전 ${w.episodes.length}화</div></div>`).join('')}
       </div>${footerHTML()}`;
   }
   function viewTop100() {
-    const list = [...D.WORKS].sort((a, b) => b.views - a.views);
+    const list = [...visWorks()].sort((a, b) => b.views - a.views);
     return `${pageHead('TOP100', '지금 가장 많이 듣는 작품 순위입니다.', 'TOP100')}
       <div class="hot-tabs" id="topTabs" style="width:max-content;margin-bottom:18px">
         <button class="on" data-top="all">전체</button>
@@ -675,7 +735,7 @@
       <div class="hot-list" id="topList">${topListHTML('all', list)}</div>${footerHTML()}`;
   }
   function topListHTML(filter, src) {
-    let list = src || [...D.WORKS].sort((a, b) => b.views - a.views);
+    let list = src || [...visWorks()].sort((a, b) => b.views - a.views);
     if (filter === 'voice') list = list.filter((w) => w.type === '음성');
     if (filter === 'ani') list = list.filter((w) => w.type === '애니');
     return list.map((w, i) => {
@@ -700,7 +760,7 @@
     return `${pageHead('장르', '오늘의 기분에 맞는 장르를 골라보세요.', '장르')}
       <div class="grid-cards" style="grid-template-columns:repeat(3,minmax(0,1fr))">
         ${D.GENRES.map((g) => {
-          const n = D.WORKS.filter((w) => w.genre === g.id).length;
+          const n = visWorks().filter((w) => w.genre === g.id).length;
           return `<a class="creator-card" href="#/genre/${g.id}" style="flex-direction:column;align-items:flex-start;gap:8px">
             <div style="font-size:26px">${g.icon}</div>
             <div class="cc-name">${g.name}</div>
@@ -712,13 +772,200 @@
   }
   function viewGenre(id) {
     const g = D.genreById(id) || D.GENRES[0];
-    const list = D.WORKS.filter((w) => w.genre === g.id);
+    const list = visWorks().filter((w) => w.genre === g.id);
     return `${pageHead(g.name, g.desc, '장르')}
       <div class="chips">
         ${D.GENRES.map((x) => `<a class="chip ${x.id === g.id ? 'on' : ''}" href="#/genre/${x.id}">${x.name}</a>`).join('')}
       </div>
       <div class="grid-cards">${list.map(cardHTML).join('')}</div>${footerHTML()}`;
   }
+  // ---------------- 19+ 전용관 & 성인인증 게이트 ----------------
+  function ageText(a) {
+    const bits = [];
+    if (a.birth) bits.push(`생년월일 ${a.birth}`);
+    if (a.age) bits.push(`만 ${a.age}세`);
+    return bits.join(' · ');
+  }
+
+  function gateFormHTML() {
+    return `<div class="gate">
+      <div class="gate-badge">19<span>+</span></div>
+      <h2 class="gate-title">성인인증이 필요합니다</h2>
+      <p class="gate-desc">심야 전용관은 만 19세 이상 이용자만 볼 수 있습니다.<br>생년월일을 확인하고 아래 항목에 동의해 주세요.</p>
+      <div class="field"><label>생년월일</label>
+        <div class="gate-dob">
+          <select id="adultY" aria-label="출생 연도"><option value="">년</option>${Array.from({ length: 92 }, (_, i) => new Date().getFullYear() - i).map((y) => `<option value="${y}">${y}</option>`).join('')}</select>
+          <select id="adultM" aria-label="출생 월"><option value="">월</option>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}</select>
+          <select id="adultD" aria-label="출생 일"><option value="">일</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}</select>
+        </div>
+        <span class="gate-hint">만 나이 기준으로 확인합니다. 만 19세 미만은 인증할 수 없습니다.</span>
+      </div>
+      <label class="gate-check"><input type="checkbox" id="adultAge"><span>본인은 <b>만 19세 이상</b>이며, 타인의 정보를 도용하지 않았습니다.</span></label>
+      <label class="gate-check"><input type="checkbox" id="adultTerms"><span>성인인증 및 19+ 콘텐츠 이용을 위한 <b>이용약관·개인정보 처리</b>에 동의합니다.</span></label>
+      <div class="gate-err" id="adultErr" role="alert" aria-live="polite"></div>
+      <button class="btn-pink gate-submit" id="adultSubmit">성인인증하고 열기</button>
+      <p class="gate-note">인증 정보는 생년월일의 일(day)을 가린 형태로만 보관하며, 유효기간은 1년입니다. 만 19세 미만은 19+ 콘텐츠를 이용할 수 없습니다.</p>
+    </div>`;
+  }
+
+  function gateStatusHTML(a) {
+    return `<div class="gate gate-ok">
+      <div class="gate-badge ok">${icon('check', 22)}</div>
+      <h2 class="gate-title">성인인증 완료</h2>
+      <p class="gate-desc">${esc(ageText(a) || '만 19세 이상 확인')}</p>
+      <dl class="gate-info">
+        <div><dt>인증 방식</dt><dd>${a.method === 'provider' ? '본인인증사 연동' : '생년월일 확인'}</dd></div>
+        <div><dt>인증일</dt><dd>${esc(a.verifiedAt || '-')}</dd></div>
+        <div><dt>유효기간</dt><dd>${esc(a.expiresAt || '-')} 까지</dd></div>
+      </dl>
+      <div class="gate-actions">
+        <a class="btn-pink" href="#/adult" data-close>19+ 전용관 들어가기</a>
+        <button class="btn-line" id="adultRevoke">성인인증 해제</button>
+      </div>
+      <p class="gate-note">성인인증은 계정에 저장됩니다. 공용 기기에서는 사용 후 해제해 주세요.</p>
+    </div>`;
+  }
+
+  function openAdultGate(nextHash) {
+    const a = adult();
+    openModal(`<button class="modal-close" data-close>${icon('close', 18)}</button>${a.verified ? gateStatusHTML(a) : gateFormHTML()}`, 'modal-gate');
+    const rev = document.getElementById('adultRevoke');
+    if (rev) rev.addEventListener('click', async () => {
+      rev.disabled = true;
+      try {
+        if (window.SH_API && SH_API.online()) await SH_API.adultRevoke();
+        setAdult(null); D.setAdultWorks([]);
+        closeModal(); render();
+        toast('성인인증을 해제했어요');
+      } catch (e) {
+        rev.disabled = false;
+        toast('해제하지 못했어요. 잠시 후 다시 시도해 주세요');
+      }
+    });
+    const btn = document.getElementById('adultSubmit');
+    if (btn) bindGateSubmit(btn, nextHash);
+    const b = document.getElementById('adultY');
+    if (b) setTimeout(() => { try { b.focus(); } catch (e) {} }, 80);
+  }
+
+  function ageFromBirth(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+    if (!m) return -1;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (isNaN(d.getTime())) return -1;
+    const t = new Date();
+    let age = t.getFullYear() - d.getFullYear();
+    if (t.getMonth() < d.getMonth() || (t.getMonth() === d.getMonth() && t.getDate() < d.getDate())) age -= 1;
+    return age;
+  }
+
+  function bindGateSubmit(btn, nextHash) {
+    btn.addEventListener('click', async () => {
+      const y = ($('#adultY') || {}).value || '';
+      const mo = ($('#adultM') || {}).value || '';
+      const dy = ($('#adultD') || {}).value || '';
+      const birth = (y && mo && dy) ? `${y}-${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}` : '';
+      const okAge = !!($('#adultAge') || {}).checked;
+      const okTerms = !!($('#adultTerms') || {}).checked;
+      const err = $('#adultErr');
+      const fail = (msg) => { if (err) { err.textContent = msg; err.classList.add('on'); } toast(msg); };
+      if (!birth) return fail('생년월일을 입력해 주세요');
+      const age = ageFromBirth(birth);
+      if (age < 0 || age > 120) return fail('생년월일을 정확히 입력해 주세요');
+      if (!okAge || !okTerms) return fail('만 19세 이상 확인과 약관 동의에 체크해 주세요');
+      if (age < 19) return fail('만 19세 미만은 19+ 전용 콘텐츠를 이용할 수 없습니다');
+      btn.disabled = true; btn.textContent = '확인 중…';
+      try {
+        if (!window.SH_API || !SH_API.online()) {
+          btn.disabled = false; btn.textContent = '성인인증하고 열기';
+          return fail('지금은 서버에 연결할 수 없어 성인인증을 진행할 수 없습니다. 잠시 후 다시 시도해 주세요');
+        }
+        const r = await SH_API.adultVerify(birth, true);
+        setAdult(r.adult);
+        toast('성인인증이 완료됐어요');
+        closeModal();
+        await loadAdultWorks();
+        if (nextHash && nextHash !== location.hash) location.hash = nextHash;
+        render();
+      } catch (e) {
+        btn.disabled = false; btn.textContent = '성인인증하고 열기';
+        const msg = (e && e.message) || '성인인증에 실패했어요';
+        if (msg === 'login_required') {
+          fail('로그인 후 성인인증할 수 있어요');
+          if (err) err.innerHTML = '로그인 후 성인인증할 수 있어요 · <a href="#/login" data-close style="color:var(--pink-2);text-decoration:underline">로그인하기</a>';
+        } else fail(msg);
+      }
+    });
+  }
+
+  function viewAdult() {
+    const a = adult();
+    const list = D.adultWorks();
+    const head = pageHead('19+ 심야 전용관', '만 19세 이상 성인인증을 마친 계정에만 열리는 심야 로맨스 · 느와르 · 스릴러 컬렉션입니다.', '19+');
+    const policy = `<div class="adult-policy">
+      <b>19+ 전용관 운영 기준</b>
+      <ul>
+        <li>성인인증을 마치면 목록·재생·리뷰가 모두 열립니다.</li>
+        <li>인증 유효기간은 1년이며, 만료되면 다시 인증해야 합니다.</li>
+        <li>19+ 작품은 노골적인 성적 묘사 없이 분위기·서사 중심으로 제작됩니다.</li>
+        <li>인증 정보는 생년월일의 일(day)을 가린 형태로만 보관합니다.</li>
+      </ul>
+    </div>`;
+    if (!a.verified) {
+      return `${head}
+      <div class="adult-gate-wrap">
+        <div class="gate">
+          <div class="gate-badge">19<span>+</span></div>
+          <h2 class="gate-title">아직 성인인증을 하지 않았어요</h2>
+          <p class="gate-desc">생년월일 확인과 약관 동의 한 번이면<br>심야 전용 작품 전체가 열립니다.</p>
+          <button class="btn-pink gate-submit" id="adultStart">성인인증 시작</button>
+          <p class="gate-note">만 19세 미만은 이용할 수 없습니다. 인증 없이는 19+ 목록도 보이지 않습니다.</p>
+        </div>
+        <div class="adult-locked-grid">
+          ${D.adultTeasers().map((t) => `<div class="adult-locked"><img src="assets/v2/covers/${t.cover}.jpg${ASSET_V}" alt=""><span class="lk">${icon('lock', 16)} 19+</span></div>`).join('')}
+        </div>
+      </div>
+      ${policy}${footerHTML()}`;
+    }
+    return `${head}
+      <div class="adult-status">
+        <span class="as-dot"></span>
+        <span>성인인증 완료 · ${esc(ageText(a) || '만 19세 이상')}${a.expiresAt ? ` · ${esc(a.expiresAt)} 까지` : ''}</span>
+        <button class="as-revoke" id="adultRevoke">인증 해제</button>
+      </div>
+      ${list.length ? `<div class="hp-grid adult-grid">${list.map(cardHTML).join('')}</div>` : `<div class="empty-state"><div class="emoji">🔒</div><p>19+ 작품을 불러오는 중입니다.<br>잠시 후 다시 열어 주세요.</p></div>`}
+      ${policy}${footerHTML()}`;
+  }
+
+  function initAdult() {
+    const start = $('#adultStart');
+    if (start) start.addEventListener('click', () => openAdultGate('#/adult'));
+    const blocked = $('#adultStartBlocked');
+    if (blocked) blocked.addEventListener('click', () => openAdultGate(location.hash));
+    const rev = $('#adultRevoke');
+    if (rev) rev.addEventListener('click', async () => {
+      if (!confirm('성인인증을 해제할까요? 19+ 작품이 다시 잠깁니다.')) return;
+      rev.disabled = true;
+      try {
+        if (window.SH_API && SH_API.online()) await SH_API.adultRevoke();
+        setAdult(null); D.setAdultWorks([]); render(); toast('성인인증을 해제했어요');
+      } catch (e) { rev.disabled = false; toast('해제하지 못했어요'); }
+    });
+  }
+
+  function adultBlockedView(w) {
+    return `${pageHead('19+ 전용 작품', '이 작품은 만 19세 이상 성인인증이 필요한 19+ 전용작입니다.', '19+')}
+      <div class="adult-gate-wrap">
+        <div class="gate">
+          <div class="gate-badge">19<span>+</span></div>
+          <h2 class="gate-title">${esc(w.title)}</h2>
+          <p class="gate-desc">성인인증을 마치면 바로 재생할 수 있습니다.<br><span class="dim">${esc((D.genreById(w.genre) || {}).name || '')} · ${w.episodes.length}회차</span></p>
+          <button class="btn-pink gate-submit" id="adultStartBlocked">성인인증하고 듣기</button>
+          <p class="gate-note">만 19세 미만은 이용할 수 없습니다.</p>
+        </div>
+      </div>${footerHTML()}`;
+  }
+
   function viewShorts() {
     return `${pageHead('쇼츠', '세로로 짧게 듣는 오디오 클립. 눌러서 바로 재생하세요.', '쇼츠')}
       <div class="shorts-grid">${D.SHORTS.map(shortCardHTML).join('')}</div>${footerHTML()}`;
@@ -733,7 +980,7 @@
             <div class="cc-info">
               <a class="cc-name" href="#/creator/${c.id}">${esc(c.name)}</a>
               <div class="cc-tag">${esc(c.tagline)}</div>
-              <div class="cc-fans">팔로워 ${fmtNum(c.followers + (on ? 1 : 0))}명 · 작품 ${D.WORKS.filter((w) => w.creator === c.id).length}개</div>
+              <div class="cc-fans">팔로워 ${fmtNum(c.followers + (on ? 1 : 0))}명 · 작품 ${visWorks().filter((w) => w.creator === c.id).length}개</div>
             </div>
             <button class="follow-btn ${on ? 'on' : ''}" data-follow="${c.id}">${on ? '팔로잉' : '팔로우'}</button>
           </div>`;
@@ -743,7 +990,7 @@
   function viewCreator(id) {
     const c = D.creatorById(id);
     if (!c) return viewNotFound();
-    const works = D.WORKS.filter((w) => w.creator === c.id);
+    const works = visWorks().filter((w) => w.creator === c.id);
     const on = state.follows.includes(c.id);
     return `${pageHead('크리에이터', c.tagline, '크리에이터')}
       <div class="cd-hero">
@@ -841,7 +1088,9 @@
       ['코인은 어떻게 받나요?', '매일 출석체크로 30코인을 받을 수 있고, 7일 연속 출석하면 100코인이 추가로 지급됩니다.'],
       ['2화부터 잠겨 있어요.', '1화는 모든 작품이 무료입니다. 2화부터는 코인으로 해금할 수 있고, 한 번 해금한 회차는 계속 들을 수 있습니다.'],
       ['자막과 속도 조절이 되나요?', '재생 화면 오른쪽 위 자막 버튼으로 자막을 켜고 끌 수 있고, 하단에서 1.0x / 1.25x / 1.5x 배속을 선택할 수 있습니다.'],
-      ['모든 작품이 전연령인가요?', '네. 사운드하트는 100% 건전한 전연령 ASMR·오디오툰 플랫폼입니다. 선정적 콘텐츠와 연령 제한 콘텐츠는 제공하지 않습니다.'],
+      ['19+ 전용관은 어떻게 이용하나요?', '상단의 19 토글을 누르고 생년월일과 약관에 동의하면 성인인증이 완료됩니다. 만 19세 이상만 이용할 수 있고, 인증은 1년간 유효합니다.'],
+      ['성인인증 정보는 어떻게 보관하나요?', '인증은 계정에 저장되며, 생년월일은 일(day)을 가린 형태(예: 1991.03.**)로만 보관합니다. 공용 기기에서는 인증을 해제할 수 있습니다.'],
+      ['19+ 작품도 선정적인가요?', '아니요. 19+ 전용관은 성인 취향의 심야 로맨스·느와르·스릴러를 다루지만, 노골적인 성적 묘사 없이 분위기와 서사 중심으로 제작됩니다.'],
     ];
     return `${pageHead('고객센터', '자주 묻는 질문을 모았습니다.', '고객센터')}
       <div class="panel" style="margin-top:0">
@@ -865,25 +1114,25 @@
         <div class="footer-brand">
           <div class="brand">
             <svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-              <path d="M20 34s-12.5-7.6-12.5-16.2C7.5 12.6 11 9.5 15 9.5c2.2 0 4 1.1 5 2.7 1-1.6 2.8-2.7 5-2.7 4 0 7.5 3.1 7.5 8.3C32.5 26.4 20 34 20 34z" fill="#ff2d78"/>
+              <path d="M20 34s-12.5-7.6-12.5-16.2C7.5 12.6 11 9.5 15 9.5c2.2 0 4 1.1 5 2.7 1-1.6 2.8-2.7 5-2.7 4 0 7.5 3.1 7.5 8.3C32.5 26.4 20 34 20 34z" fill="#d9506c"/>
               <path d="M9 17.5v-2.2a11 11 0 0 1 22 0v2.2" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/>
               <rect x="6.6" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff"/>
               <rect x="28.8" y="16.4" width="4.6" height="7.4" rx="2.2" fill="#fff"/>
             </svg>
             <span class="brand-name">사운드<b>하트</b></span>
           </div>
-          <p>잠들기 전 10분, 목소리로 쉬어가는 공간.<br>모든 작품은 전연령이 편안하게 들을 수 있는 건전한 ASMR·오디오툰입니다.</p>
+          <p>자정 이후, 목소리로 남는 밤.<br>20~40대를 위한 심야 로맨스·느와르·ASMR·오디오 드라마 플랫폼입니다.</p>
         </div>
         <div class="footer-links">
           <a href="#/genres">장르</a><a href="#/new">신작</a><a href="#/top100">TOP100</a>
-          <a href="#/shorts">쇼츠</a><a href="#/creators">크리에이터</a><a href="#/studio">스튜디오</a>
+          <a href="#/shorts">쇼츠</a><a href="#/adult">19+ 전용관</a><a href="#/creators">크리에이터</a><a href="#/studio">스튜디오</a>
           <a href="#/discount">할인관</a><a href="#/gifts">선물함</a><a href="#/events">이벤트</a>
           <a href="#/attendance">출석체크</a><a href="#/notices">공지사항</a><a href="#/help">고객센터</a>
         </div>
       </div>
       <div class="footer-bottom">
-        <b>사운드하트</b> · 전연령 ASMR 오디오툰 · AI 캐릭터 채팅 플랫폼<br>
-        모든 작품은 전연령이 편안하게 들을 수 있는 건전한 내용으로 운영됩니다. AI 캐릭터의 대사는 생성형 AI가 만들며, 부적절한 내용은 필터로 막습니다.<br>
+        <b>사운드하트</b> · 심야 ASMR 오디오툰 · AI 캐릭터 채팅 플랫폼<br>
+        19+ 전용 작품은 만 19세 이상 성인인증을 마친 계정에만 공개되며, 노골적인 성적 묘사 없이 분위기·서사 중심으로 운영됩니다. AI 캐릭터의 대사는 생성형 AI가 만들며, 부적절한 내용은 필터로 막습니다.<br>
         © 2026 SoundHeart. 음성은 신경망 음성 합성으로 제공됩니다.
       </div>
     </footer>`;
@@ -909,7 +1158,7 @@
   function searchWorks(q) {
     q = (q || '').trim().toLowerCase();
     if (!q) return [];
-    return D.WORKS.filter((w) => {
+    return visWorks().filter((w) => {
       const c = D.creatorById(w.creator);
       return w.title.toLowerCase().includes(q) || (c && c.name.toLowerCase().includes(q)) ||
         w.tags.some((t) => t.toLowerCase().includes(q)) || D.GENRES.find((g) => g.id === w.genre && g.name.includes(q));
@@ -941,7 +1190,7 @@
         </a>`).join('')}</div>
       </section>` : ''}
       ${q && !res.length ? `<div class="empty-state"><div class="emoji">🔍</div><p>‘${esc(q)}’에 대한 작품이 없습니다.<br>다른 검색어로 찾아보세요.</p></div>`
-        : `<div class="grid-cards" style="margin-top:8px">${(q ? res : D.WORKS.slice(0, 10)).map(cardHTML).join('')}</div>`}
+        : `<div class="grid-cards" style="margin-top:8px">${(q ? res : visWorks().slice(0, 10)).map(cardHTML).join('')}</div>`}
       ${footerHTML()}`;
   }
 
@@ -971,7 +1220,7 @@
     const liked = state.likes.includes(w.id);
     const followed = state.follows.includes(c.id);
     const unlocked = ep.price === 0 || state.unlocks[`${w.id}:${ep.n}`];
-    const related = D.WORKS.filter((x) => x.genre === w.genre && x.id !== w.id).slice(0, 4);
+    const related = visWorks().filter((x) => x.genre === w.genre && x.id !== w.id).slice(0, 4);
     return `<div class="play-page">
       <div class="play-top">
         <a class="back-link" href="#/home">${icon('back', 16)} 작품으로 돌아가기</a>
@@ -1248,7 +1497,7 @@
       if (!this.viz) return;
       if (clear) { const c = this.viz.getContext('2d'); c && c.clearRect(0, 0, this.viz.width, this.viz.height); return; }
       const analyser = A.engine.analyser;
-      if (analyser) A.drawWave(this.viz, analyser, '#ff2d78', '#8b5cf6');
+      if (analyser) A.drawWave(this.viz, analyser, '#d9506c', '#7a6bd8');
     }
     destroy() {
       this.pause();
@@ -1465,7 +1714,7 @@
   function workFullPrice(w) { return (w.episodes || []).reduce((a, e) => a + (e.price || 0), 0); }
   function ownsAll(w) { return (w.episodes || []).every((e) => e.price === 0 || state.unlocks[`${w.id}:${e.n}`]); }
   function viewDiscount() {
-    const list = D.WORKS.filter((w) => workFullPrice(w) > 0).sort((a, b) => b.views - a.views).slice(0, 24);
+    const list = visWorks().filter((w) => workFullPrice(w) > 0).sort((a, b) => b.views - a.views).slice(0, 24);
     return `${pageHead('할인관', '이번 주 특가 — 작품 전체를 한 번에 반값으로.', '할인관')}
       <div class="dc-hero panel">
         <div>
@@ -1573,8 +1822,11 @@
       ['after-spring-rain', '봄비 내린 뒤'], ['dawn-radio', '새벽 라디오'], ['rainy-bookshop', '비 오는 서점'],
       ['star-gardener', '별을 심는 정원'], ['moonlit-library', '달빛 도서관'], ['campfire-stories', '모닥불 이야기'],
       ['first-snow', '첫눈'], ['room-by-the-sea', '바다가 들리는 방'],
+      ['midnight-call', '미드나잇 콜 (심야)'], ['velvet-noir', '벨벳 느와르 (느와르)'], ['last-train', '마지막 열차 (스릴러)'],
+      ['slow-burn', '느린 연소 (로맨스)'], ['silent-witness', '창문 너머의 목격자'], ['night-studio', '심야 방송국'],
     ];
-    return `${pageHead('크리에이터 스튜디오', '내 목소리로 만든 오디오툰을 올려 보세요. 회차를 등록하면 바로 재생할 수 있습니다.', '스튜디오')}
+    const on = adultOn();
+    return `${pageHead('크리에이터 스튜디오', '내 목소리로 만든 심야 오디오툰을 올려 보세요. 19+ 전용 작품은 성인인증을 마친 크리에이터만 등록할 수 있습니다.', '스튜디오')}
       <div class="studio-wrap">
         <div class="panel studio-form">
           <h3>새 작품 등록</h3>
@@ -1584,20 +1836,26 @@
             <div class="field"><label for="stGenre">장르</label><select id="stGenre">${D.GENRES.filter((g) => g.id !== 'all').map((g) => `<option value="${g.id}">${g.name}</option>`).join('')}</select></div>
             <div class="field"><label for="stCover">표지</label><select id="stCover">${covers.map((c) => `<option value="${c[0]}">${c[1]}</option>`).join('')}</select></div>
           </div>
+          <label class="st-adult ${on ? '' : 'locked'}">
+            <input type="checkbox" id="stAdult" ${on ? '' : 'disabled'}>
+            <span class="sa19">19+</span>
+            <span class="sa-txt"><b>19+ 전용 작품으로 등록</b><em>${on ? '성인인증 완료 · 등록 후 19+ 전용관에만 노출됩니다' : '성인인증을 마친 뒤 선택할 수 있습니다'}</em></span>
+            ${on ? '' : `<a class="sa-link" href="#/adult">인증하기</a>`}
+          </label>
           <h4>회차 (1화부터)</h4>
           <div class="field"><label>1화 제목</label><input id="stEp1" maxlength="40" placeholder="1화 · 첫 번째 밤"></div>
           <div class="field"><label>1화 대사·본문</label><textarea id="stBody1" maxlength="2000" placeholder="낭독할 문장을 적어 주세요. 화면 자막으로도 나옵니다."></textarea></div>
           <div class="field"><label>2화 제목 (선택)</label><input id="stEp2" maxlength="40" placeholder="2화 · 두 번째 밤"></div>
           <div class="field"><label>2화 본문 (선택)</label><textarea id="stBody2" maxlength="2000"></textarea></div>
           <button class="btn-pink st-publish" id="stPublish">${icon('plus', 15)} 작품 올리기</button>
-          <p class="st-note">올린 작품은 신작·검색·장르·TOP100 목록에 바로 나타나고, 1화는 무료로 재생됩니다.</p>
+          <p class="st-note">올린 작품은 신작·검색·장르·TOP100 목록에 바로 나타나고, 1화는 무료로 재생됩니다. 19+ 작품은 19+ 전용관에만 노출됩니다.</p>
         </div>
         <div class="panel studio-list">
           <h3>내가 올린 작품 <span class="num">${mine.length}</span></h3>
           ${mine.length ? mine.map((w) => `<div class="st-item">
-            <a href="#/play/${w.id}" style="display:flex;align-items:center;gap:11px;flex:1;min-width:0">
+            <a href="${w.adult && !on ? '#/adult' : '#/play/' + w.id}" style="display:flex;align-items:center;gap:11px;flex:1;min-width:0">
               <img src="assets/v2/covers/${w.cover || 'after-spring-rain'}.jpg${ASSET_V}" alt="">
-              <span><b>${esc(w.title)}</b><em>${w.episodes ? w.episodes.length : 0}회차 · ${esc(D.genreById(w.genre).name)}</em></span>
+              <span><b>${esc(w.title)}${w.adult ? ' <span class="mini19">19+</span>' : ''}</b><em>${w.episodes ? w.episodes.length : 0}회차 · ${esc((D.genreById(w.genre) || { name: '장르' }).name)}</em></span>
             </a>
             <button class="st-del" data-delwork="${w.id}" aria-label="작품 내리기">내리기</button>
           </div>`).join('') : '<div class="empty-state">아직 올린 작품이 없어요.</div>'}
@@ -1640,7 +1898,7 @@
           </button>
         </div>
         ${state.loggedIn ? `<button class="btn-line" id="logoutBtn" style="width:100%;margin-top:16px">로그아웃</button>` : ''}
-        <p class="auth-note">${online ? '계정과 기록은 사운드하트 서버(PostgreSQL)에 저장됩니다. 모든 작품은 전연령입니다.' : '지금은 서버에 연결되지 않아 이 브라우저에만 저장됩니다.'}</p>
+        <p class="auth-note">${online ? '계정과 기록은 사운드하트 서버(PostgreSQL)에 저장됩니다. 19+ 전용관은 성인인증 후 이용할 수 있습니다.' : '지금은 서버에 연결되지 않아 이 브라우저에만 저장됩니다.'}</p>
       </div>
     </div>${footerHTML()}`;
   }
@@ -1710,7 +1968,7 @@
 
   // ---------------- my ----------------
   function viewMy() {
-    const liked = D.WORKS.filter((w) => state.likes.includes(w.id));
+    const liked = visWorks().filter((w) => state.likes.includes(w.id));
     const unlocked = Object.keys(state.unlocks).length;
     const myReviews = Object.values(state.reviews).reduce((a, b) => a + b.length, 0);
     const follows = state.follows.length;
@@ -1719,7 +1977,7 @@
         <div class="my-card">
           <div class="my-avatar"><img src="assets/avatars/${state.avatar}.svg${ASSET_V}" alt=""></div>
           <div class="my-name">${esc(state.loggedIn ? state.name : '게스트')}</div>
-          <div class="my-role">${state.loggedIn ? '전연령 청취자 · 체험 계정' : '로그인하고 코인을 받아보세요'}</div>
+          <div class="my-role">${state.loggedIn ? (adultOn() ? '성인인증 완료 · 심야 청취자' : '심야 청취자 · 19+ 미인증') : '로그인하고 코인을 받아보세요'}</div>
           <div class="my-stats">
             <div class="my-stat"><b>${fmtNum(state.coins)}</b><span>코인</span></div>
             <div class="my-stat"><b>${liked.length}</b><span>좋아요</span></div>
@@ -1728,6 +1986,7 @@
           <div class="my-menu">
             <a href="#/attendance">${icon('attendance', 17)} 출석체크 · ${state.attendance.streak || 0}일 연속</a>
             <a href="#/shorts">${icon('shorts', 17)} 쇼츠 보기</a>
+            <a href="#/adult">${icon('lock', 17)} 19+ 전용관 · ${adultOn() ? '인증 완료' : '성인인증 필요'}</a>
             <button id="myTheme">${icon('moon', 17)} 테마 전환</button>
             ${state.loggedIn ? `<a href="#/login?switch=1">${icon('user', 17)} 계정 전환</a>` : `<a href="#/login">${icon('user', 17)} 로그인</a>`}
             <button id="resetData" class="danger">${icon('close', 17)} 화면 데이터 초기화</button>
@@ -1752,8 +2011,10 @@
   }
 
   // ---------------- modals ----------------
-  function openModal(html) {
-    $('#modal').innerHTML = html;
+  function openModal(html, cls) {
+    const m = $('#modal');
+    m.className = 'modal' + (cls ? ' ' + cls : '');
+    m.innerHTML = html;
     $('#modalBackdrop').classList.add('open');
     document.body.style.overflow = 'hidden';
     $$('#modal [data-close]').forEach((b) => b.addEventListener('click', () => { closeModal(); }));
@@ -1880,6 +2141,7 @@
       case 'hot': html = viewHot(); break;
       case 'reviews': html = viewReviews(); break;
       case 'genres': html = viewGenres(); navKey = 'genres'; break;
+      case 'adult': html = viewAdult(); navKey = 'adult'; break;
       case 'genre': html = viewGenre(param); navKey = 'genres'; break;
       case 'shorts': html = viewShorts(); break;
       case 'chat': html = window.SH_CHAT ? window.SH_CHAT.viewLobby(params) : viewNotFound(); navKey = 'chat'; break;
@@ -1902,7 +2164,9 @@
       case 'login': html = viewLogin(params); break;
       case 'play': {
         const w = D.byId(param);
+        if (!w && D.isAdultId(param)) { html = adultBlockedView({ title: '19+ 전용 작품', genre: '', episodes: [], adult: true }); navKey = 'adult'; break; }
         if (!w) { html = viewNotFound(); break; }
+        if (D.isAdult(w) && !adultOn()) { html = adultBlockedView(w); navKey = 'adult'; break; }
         const epIdx = Math.max(0, Math.min(w.episodes.length - 1, Number(params.get('ep') || 0) || 0));
         const ep = w.episodes[epIdx];
         const open = ep.price === 0 || state.unlocks[`${w.id}:${ep.n}`];
@@ -1917,6 +2181,7 @@
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
 
     if (route === 'home') initHome();
+    if (route === 'adult') initAdult();
     if (route === 'chat' && window.SH_CHAT) window.SH_CHAT.initLobby();
     if (route === 'char' && window.SH_CHAT) window.SH_CHAT.initDetail(param);
     if (route === 'chatroom' && window.SH_CHAT) window.SH_CHAT.initRoom(param);
@@ -1934,7 +2199,7 @@
         const b = e.target.closest('.chip'); if (!b) return;
         $$('#newChips .chip').forEach((x) => x.classList.toggle('on', x === b));
         const g = b.dataset.g;
-        const list = [...D.WORKS].sort((a, b2) => b2.createdAt.localeCompare(a.createdAt)).filter(( w ) => g === 'all' || w.genre === g);
+        const list = [...visWorks()].sort((a, b2) => b2.createdAt.localeCompare(a.createdAt)).filter(( w ) => g === 'all' || w.genre === g);
         $('#newGrid').innerHTML = list.map(cardHTML).join('');
       });
     }
@@ -2020,18 +2285,20 @@
         if (t2 || b2) episodes.push({ title: t2 || '2화 · 두 번째 밤', body: b2 || t2, minutes: 8 });
         if (title.length < 2) { toast('작품 제목을 입력해 주세요'); $('#stTitle').focus(); return; }
         if (!episodes.length) { toast('1화 본문을 적어 주세요'); $('#stBody1').focus(); return; }
+        const adultFlag = !!($('#stAdult') || {}).checked;
+        if (adultFlag && !adultOn()) { toast('19+ 전용 작품은 성인인증 후 등록할 수 있어요'); return; }
         if (!window.SH_API || !SH_API.online()) { toast('서버에 연결되어야 작품을 올릴 수 있어요'); return; }
         btn.disabled = true;
         btn.textContent = '올리는 중…';
         try {
           const r = await SH_API.publishWork({
             title, desc: ($('#stDesc').value || '').trim(), genre: $('#stGenre').value,
-            cover: $('#stCover').value, episodes,
+            cover: $('#stCover').value, episodes, adult: adultFlag,
           });
           state.artistWorks = [r.work, ...(state.artistWorks || [])];
           mergeUserWorks([r.work]);
-          toast('작품을 올렸어요. 신작 목록에서 만나 보세요');
-          location.hash = '#/play/' + r.work.id;
+          toast(adultFlag ? '19+ 작품을 올렸어요. 19+ 전용관에서 만나 보세요' : '작품을 올렸어요. 신작 목록에서 만나 보세요');
+          location.hash = adultFlag ? '#/adult' : '#/play/' + r.work.id;
         } catch (e) {
           btn.disabled = false;
           btn.textContent = '작품 올리기';
@@ -2041,16 +2308,21 @@
     }
     if (route === 'play') {
       const w = D.byId(param);
-      const epIdx = Math.max(0, Math.min(w.episodes.length - 1, Number(params.get('ep') || 0) || 0));
-      const ep = w.episodes[epIdx];
-      if (ep.price === 0 || state.unlocks[`${w.id}:${ep.n}`]) {
-        initPlay(w, epIdx);
-        if (pendingAutoplay && activePlayer) { pendingAutoplay = false; activePlayer.play(); }
+      const blocked = !w || (D.isAdult(w) && !adultOn());
+      if (blocked) {
+        pendingAutoplay = false;
       } else {
-        const ub = $('#lockedUnlock');
-        if (ub) ub.addEventListener('click', () => openUnlock(w, epIdx));
+        const epIdx = Math.max(0, Math.min(w.episodes.length - 1, Number(params.get('ep') || 0) || 0));
+        const ep = w.episodes[epIdx];
+        if (ep.price === 0 || state.unlocks[`${w.id}:${ep.n}`]) {
+          initPlay(w, epIdx);
+          if (pendingAutoplay && activePlayer) { pendingAutoplay = false; activePlayer.play(); }
+        } else {
+          const ub = $('#lockedUnlock');
+          if (ub) ub.addEventListener('click', () => openUnlock(w, epIdx));
+        }
+        pendingAutoplay = false;
       }
-      pendingAutoplay = false;
     }
     if (route === 'login') initLogin();
     if (route === 'my') {
@@ -2137,27 +2409,10 @@
     });
     const sc = $('#searchClose');
     if (sc) sc.addEventListener('click', () => { document.body.classList.remove('searching'); closeSearchDrop(); });
-    // 19 토글: hearheart의 성인 토글 자리를 그대로 두되, 사운드하트는 전연령 안내만 한다
+    // 19 토글 — 실제 성인인증 게이트(생년월일 + 약관 동의, 서버 세션·DB 반영)
     const age = $('#ageToggle');
-    if (age) age.addEventListener('click', () => {
-      const ack = localStorage.getItem('sh_age_ack') === '1';
-      openModal(`<button class="modal-close" data-close>${icon('close', 18)}</button>
-        <div class="age-note"><span class="badge19">19</span>
-          <div><b style="font-size:14px">성인 콘텐츠 안내</b><br>
-          사운드하트는 <b>전연령 건전 서비스</b>입니다. 19금 콘텐츠는 수록하지 않으며, 성인 인증 없이 모든 작품과 캐릭터 대화를 이용할 수 있어요.<br>
-          <span style="color:var(--dim);font-size:11.5px">캐릭터 대화는 로맨스·판타지·스릴러·힐링 범위의 건전한 상황극으로 운영됩니다.</span></div></div>
-        <div class="modal-actions">
-          <button class="btn-pink" id="ageOk">확인했어요</button>
-          <a class="btn-line" href="#/help" data-close>운영정책 보기</a>
-        </div>`);
-      const ok = document.getElementById('ageOk');
-      if (ok) ok.addEventListener('click', () => {
-        localStorage.setItem('sh_age_ack', '1');
-        age.classList.add('on');
-        closeModal();
-      });
-    });
-    if (age && localStorage.getItem('sh_age_ack') === '1') age.classList.add('on');
+    if (age) age.addEventListener('click', () => openAdultGate(adultOn() ? '' : '#/adult'));
+    paintAgeUI();
     $('#drawerBackdrop').addEventListener('click', closeDrawer);
     $('#modalBackdrop').addEventListener('click', (e) => { if (e.target.id === 'modalBackdrop') closeModal(); });
     $('#shortsBackdrop').addEventListener('click', (e) => { if (e.target.id === 'shortsBackdrop') closeShorts(); });
@@ -2238,6 +2493,12 @@
         if (route !== 'chatroom' && route !== 'play') render();
       }
       loadStudioWorks();
+      if (adultOn()) {
+        loadAdultWorks().then(() => {
+          const { route } = parseHash();
+          if (route !== 'chatroom' && route !== 'play') render();
+        });
+      }
     }).catch(() => {});
   }
 })();

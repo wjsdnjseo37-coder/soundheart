@@ -264,3 +264,184 @@ def test_work_delete_owner_and_admin(monkeypatch):
     monkeypatch.setenv("SH_ADMIN_TOKEN", "tok123")
     assert c.delete(f"/api/admin/works/{wid2}", headers={"x-admin-token": "nope"}).status_code == 401
     assert c.delete(f"/api/admin/works/{wid2}", headers={"x-admin-token": "tok123"}).status_code == 200
+
+
+# ---------------------------------------------------------------- 19+ 성인인증 게이트
+def _birth(years_old: int) -> str:
+    from datetime import datetime
+    from server.db import KST
+    t = datetime.now(KST).date()
+    try:
+        d = t.replace(year=t.year - years_old)
+    except ValueError:  # 2월 29일
+        d = t.replace(year=t.year - years_old, day=28)
+    return d.isoformat()
+
+
+def test_adult_status_requires_login():
+    c = TestClient(appmod.app)
+    r = c.get("/api/adult/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["loggedIn"] is False and body["adult"]["verified"] is False
+
+
+def test_adult_verify_underage_rejected():
+    c, _ = demo()
+    r = c.post("/api/adult/verify", json={"birth": _birth(17), "agree": True, "terms": True})
+    assert r.status_code == 403
+    assert c.get("/api/adult/status").json()["adult"]["verified"] is False
+
+
+def test_adult_verify_needs_consent_and_valid_date():
+    c, _ = demo()
+    assert c.post("/api/adult/verify", json={"birth": _birth(30), "agree": False}).status_code == 400
+    assert c.post("/api/adult/verify", json={"birth": "1990-13-40", "agree": True}).status_code == 400
+    assert c.post("/api/adult/verify", json={"birth": "1990010", "agree": True}).status_code == 400
+
+
+def test_adult_verify_and_me_state():
+    c, _ = demo()
+    r = c.post("/api/adult/verify", json={"birth": _birth(30).replace("-", ""), "agree": True, "terms": True})
+    assert r.status_code == 200, r.text
+    adult = r.json()["adult"]
+    assert adult["verified"] is True and adult["age"] == 30
+    assert adult["birth"].endswith(".**")           # 생년월일 '일'은 저장·표시하지 않음
+    me = c.get("/api/me").json()
+    assert me["user"]["adult"]["verified"] is True
+    assert me["user"]["adult"]["expiresAt"]
+
+
+def test_adult_studio_flag_requires_and_filters():
+    c, _ = demo()
+    payload = {"title": "심야 시험작", "genre": "noir", "desc": "19+ 시험",
+               "episodes": [{"title": "1화", "body": "본문"}], "adult": True}
+    assert c.post("/api/works", json=payload).status_code == 403   # 인증 전
+    c.post("/api/adult/verify", json={"birth": _birth(30), "agree": True, "terms": True})
+    r = c.post("/api/works", json=payload)
+    assert r.status_code == 200, r.text
+    wid = r.json()["work"]["id"]
+    assert r.json()["work"]["adult"] is True
+    # 인증한 세션에는 내려오고, 인증 안 한 세션에는 빠진다
+    anon = TestClient(appmod.app)
+    assert wid not in [w["id"] for w in anon.get("/api/works").json()["works"]]
+    assert wid in [w["id"] for w in c.get("/api/works").json()["works"]]
+    # 리뷰도 인증 전에는 막힌다
+    assert anon.get(f"/api/works/{wid}/reviews").status_code == 403
+    assert c.get(f"/api/works/{wid}/reviews").status_code == 200
+
+
+def test_adult_provider_signature():
+    import hashlib
+    import hmac
+    c, _ = demo()
+    os.environ["SH_ADULT_PROVIDER_SECRET"] = "test-secret"
+    try:
+        assert c.post("/api/adult/provider", json={"payload": {"birth": _birth(31)}, "signature": "bad"}).status_code == 401
+        t = c.post("/api/adult/challenge").json()["ticket"]
+        # ticket 없이 서명만 맞으면 거절(재사용·타계정 차단)
+        signed = {"birth": _birth(31), "result": "success", "provider": "pass"}
+        raw0 = json.dumps(signed, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        sig0 = hmac.new(b"test-secret", raw0.encode(), hashlib.sha256).hexdigest()
+        assert c.post("/api/adult/provider", json={"payload": signed, "signature": sig0}).status_code == 400
+        payload = {"birth": _birth(31), "result": "success", "provider": "pass", "ticket": t}
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        sig = hmac.new(b"test-secret", raw.encode(), hashlib.sha256).hexdigest()
+        r = c.post("/api/adult/provider", json={"payload": payload, "signature": sig})
+        assert r.status_code == 200, r.text
+        assert r.json()["adult"]["method"] == "provider"
+        # 같은 ticket 재사용 불가
+        assert c.post("/api/adult/provider", json={"payload": payload, "signature": sig}).status_code == 400
+    finally:
+        os.environ.pop("SH_ADULT_PROVIDER_SECRET", None)
+
+
+def test_adult_revoke():
+    c, _ = demo()
+    c.post("/api/adult/verify", json={"birth": _birth(25), "agree": True, "terms": True})
+    assert c.post("/api/adult/revoke").json()["adult"]["verified"] is False
+
+
+def test_adult_works_server_only():
+    """19+ 작품 본문은 정적 번들에 없고, 인증한 세션에만 서버에서 내려온다."""
+    bundle = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "assets", "js", "data.js"), encoding="utf-8").read()
+    assert "미드나잇 콜" not in bundle and "벨벳 느와르" not in bundle
+    anon = TestClient(appmod.app)
+    r = anon.get("/api/adult/works")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["locked"] is True and body["works"] == []
+    assert "미드나잇 콜" not in r.text
+    assert body["teasers"] and all("title" not in t for t in body["teasers"])
+    c, _ = demo()
+    assert c.get("/api/adult/works").json()["locked"] is True   # 인증 전
+    c.post("/api/adult/verify", json={"birth": _birth(30), "agree": True, "terms": True})
+    r2 = c.get("/api/adult/works")
+    body2 = r2.json()
+    assert body2["locked"] is False
+    assert len(body2["works"]) == 6
+    assert body2["works"][0]["script"] and body2["works"][0]["episodes"]
+    assert r2.headers.get("cache-control") == "private, no-store"
+
+
+def test_adult_verify_rejects_string_false():
+    c, _ = demo()
+    r = c.post("/api/adult/verify", json={"birth": _birth(30), "agree": "false"})
+    assert r.status_code == 400
+    r = c.post("/api/adult/verify", json={"birth": _birth(30), "agree": True, "terms": "false"})
+    assert r.status_code == 400
+
+
+def test_adult_verify_rejects_garbage_date():
+    c, _ = demo()
+    for bad in ("19900a12", "1990-1-2", "1990/05/12x", "12/05/1990"):
+        assert c.post("/api/adult/verify", json={"birth": bad, "agree": True, "terms": True}).status_code == 400, bad
+
+
+def test_adult_reviews_hidden_from_anonymous_me():
+    """미인증 세션의 /api/me 리뷰 묶음에 19+ 작품 리뷰가 섞이지 않는다."""
+    c, _ = demo()
+    me = c.get("/api/me").json()
+    adult_ids = {"w25", "w26", "w27", "w28", "w29", "w30"}
+    assert not (set(me["reviews"].keys()) & adult_ids)
+
+
+def test_publish_blocks_explicit_text():
+    c, _ = demo()
+    c.post("/api/adult/verify", json={"birth": _birth(30), "agree": True, "terms": True})
+    r = c.post("/api/works", json={"title": "시험", "desc": "노골적인 표현 시험",
+                                   "episodes": [{"title": "1화", "body": "야한 장면 묘사"}]})
+    assert r.status_code == 400
+
+
+def test_official_adult_reviews_blocked_without_verification():
+    """서버 전용 19+ 카탈로그(w25~)의 리뷰도 미인증 세션에는 403."""
+    anon = TestClient(appmod.app)
+    assert anon.get("/api/works/w25/reviews").status_code == 403
+    assert anon.post("/api/works/w25/reviews", json={"stars": 5, "body": "시험"}).status_code in (401, 403)
+    c, _ = demo()
+    c.post("/api/adult/verify", json={"birth": _birth(30), "agree": True, "terms": True})
+    assert c.get("/api/works/w25/reviews").status_code == 200
+
+
+def test_provider_required_mode_blocks_self_declared():
+    c, _ = demo()
+    os.environ["SH_ADULT_REQUIRE_PROVIDER"] = "1"
+    try:
+        r = c.post("/api/adult/verify", json={"birth": _birth(30), "agree": True, "terms": True})
+        assert r.status_code == 403
+        assert c.get("/api/adult/status").json()["adult"]["verified"] is False
+    finally:
+        os.environ.pop("SH_ADULT_REQUIRE_PROVIDER", None)
+
+
+def test_csrf_cross_site_post_blocked():
+    c, _ = demo()
+    r = c.post("/api/adult/verify", json={"birth": _birth(30), "agree": True, "terms": True},
+               headers={"Origin": "https://evil.example.com"})
+    assert r.status_code == 403
+    assert r.json()["error"] == "cross_site_blocked"
+    # 같은 출처는 통과
+    r2 = c.post("/api/adult/revoke", headers={"Origin": "http://testserver"})
+    assert r2.status_code == 200

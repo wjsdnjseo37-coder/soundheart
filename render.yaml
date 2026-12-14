@@ -34,3 +34,9 @@ services:
         sync: false
       - key: SH_COOKIE_SECURE
         value: "1"
+      # 성인인증: 기본은 생년월일 확인. 실제 본인인증사(PASS·NICE·KCB) 연동 후 "1" 로 바꾸면
+      # 생년월일 자기신고 경로가 닫히고 provider 인증만 인정됩니다.
+      - key: SH_ADULT_REQUIRE_PROVIDER
+        value: "0"
+      - key: SH_ADULT_PROVIDER_SECRET
+        sync: false

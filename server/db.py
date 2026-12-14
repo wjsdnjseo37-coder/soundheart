@@ -238,6 +238,23 @@ CREATE INDEX IF NOT EXISTS sh_msg_session_idx ON sh_chat_msgs (session_id, creat
 CREATE INDEX IF NOT EXISTS sh_msg_char_idx ON sh_chat_msgs (char_id, created_at);
 CREATE INDEX IF NOT EXISTS sh_review_work_idx ON sh_reviews (work_id, created_at);
 CREATE INDEX IF NOT EXISTS sh_comment_char_idx ON sh_char_comments (char_id, created_at);
+CREATE TABLE IF NOT EXISTS sh_adult_verify (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  birth TEXT,
+  age INTEGER,
+  method TEXT,
+  result TEXT,
+  provider TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sh_adult_user_idx ON sh_adult_verify (user_id, created_at);
+CREATE TABLE IF NOT EXISTS sh_adult_ticket (
+  ticket TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS sh_persona (
   user_id TEXT PRIMARY KEY,
   name TEXT,
@@ -258,6 +275,14 @@ MIGRATIONS = [
     "ALTER TABLE sh_characters ADD COLUMN tone TEXT",
     "ALTER TABLE sh_characters ADD COLUMN quote TEXT",
     "ALTER TABLE sh_characters ADD COLUMN intro TEXT",
+    # 성인인증 — 생년월일(마스킹 저장)·인증 시각·방식·만료
+    "ALTER TABLE sh_users ADD COLUMN birth TEXT",
+    "ALTER TABLE sh_users ADD COLUMN adult_ok INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE sh_users ADD COLUMN adult_at TEXT",
+    "ALTER TABLE sh_users ADD COLUMN adult_method TEXT",
+    "ALTER TABLE sh_users ADD COLUMN adult_age INTEGER",
+    # 작품의 19+ 전용 표시
+    "ALTER TABLE sh_works ADD COLUMN adult INTEGER NOT NULL DEFAULT 0",
 ]
 
 

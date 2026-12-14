@@ -1,9 +1,9 @@
 # 사운드하트 (SoundHeart)
 
-라이브(실서비스): **https://soundheart.onrender.com** — 모바일 퍼스트(390px 기준) ASMR · 오디오툰 · AI 캐릭터 채팅
+라이브(실서비스): **https://soundheart.onrender.com** — 20~40대를 위한 심야 다크무드 ASMR · 오디오툰 · AI 캐릭터 채팅 (19+ 전용관 포함)
 
 - 프론트: HTML/CSS/JS (빌드 없음) — `index.html`, `assets/`
-- 디자인: hearheart.com 모바일(390) 구조를 기준으로 한 다크 스킨. 일러스트는 `assets/v2/`(AI 생성 웹툰풍, 41장)
+- 디자인: hearheart.com 모바일(390) 구조를 기준으로 한 **심야 다크 무드**(먹색 + 로즈/앰버, 세리프 제목). 일러스트는 `assets/v2/`(AI 생성, 47장 — 2026-12-15 다크 무드 히어로 3장·19+ 표지 6장 추가)
   · 표지 24 · 히어로/채팅 배너 7 · 크리에이터 아바타 12 · 쇼츠 12 · 채팅방 배경 8
 - 백엔드: FastAPI — `server/` (회원·출석·쿠폰·리뷰·댓글·캐릭터·대화·코인 API)
 - DB: PostgreSQL(`DATABASE_URL`) 또는 SQLite(로컬). 테이블은 모두 `sh_` 접두사
@@ -25,8 +25,9 @@
 
 ## 시험
 
-    python3 -m pytest tests -q                 # API 18건(SQLite 임시 DB)
+    python3 -m pytest tests -q                 # API 32건(SQLite 임시 DB, 성인인증 11건 포함)
     python3 tools/check_mobile.py             # 390px 실제 브라우저: 로그인→출석→쿠폰→재생→AI대화→캐릭터→새로고침 유지
+    python3 tools/check_adult.py              # 390px 19+ 게이트: 잠금→미성년 거절→인증→전용관→스튜디오 19+ 등록→해제
     python3 tools/check_mobile.py --base https://soundheart.onrender.com   # 라이브 검사
 
 ## AI 채팅 기능
@@ -35,7 +36,24 @@
 - 호감도 0~100% · 관계 단계(처음 만난 사이 → 친근함 → 특별한 사이 → 깊은 신뢰) · **속마음 엿보기** · 단계별 컬렉션 해금
 - **내 페르소나**(이름·관계)와 **기억 노트**(캐릭터별) — DB(`sh_persona`, `sh_memory`)에 저장되고 매 턴 Gemini 프롬프트에 들어갑니다
 - **내 캐릭터 만들기**: 이름·한 줄 소개·장르·성격·말투·첫 상황·대표 일러스트·목소리를 정해 DB에 저장
-- 상단 `19` 토글: hearheart 자리의 안내 UI. 사운드하트는 전연령 서비스임을 알리는 모달만 띄웁니다
+- 전연령 콘텐츠와 19+ 전용관을 분리 운영하며, 19+ 작품은 성인인증 후에만 열립니다.
+
+## 19+ 성인인증 게이트 (2026-12-15)
+
+- **게이트**: 상단 `19` 토글 → 생년월일(년/월/일) + 만 19세 이상 확인 + 약관·개인정보 동의 → `POST /api/adult/verify`.
+  서버가 KST 기준 만 나이를 계산하고, 만 19세 미만은 403. 인증은 **1년 유효**(`adult_at` + 365일).
+- **저장/개인정보**: `sh_users`에는 생년월일 **원본을 저장하지 않습니다** — `1990.05.**`처럼 일(day)을 가린 값과 인증 시점의 만 나이(`adult_age`), 방식, 시각만 둡니다.
+  시도·거절·해제는 `sh_adult_verify` 감사 로그에 남습니다(연월+나이). 10분 8회 시도 제한.
+- **본인인증 연동 자리**: `POST /api/adult/challenge` → 일회용 `ticket`(15분, 계정 귀속) → 인증사 결과를
+  `POST /api/adult/provider` 로 받습니다. `payload`를 `SH_ADULT_PROVIDER_SECRET` 로 HMAC-SHA256 서명한 값과 `result:"success"`, 같은 `ticket` 이어야 하며 ticket 은 1회만 사용됩니다.
+  (PASS·NICE·KCB 등 실제 인증사를 붙일 때 이 두 엔드포인트만 연결하면 됩니다.)
+- **접근 제어**: 19+ 작품의 제목·소개·대사는 **정적 번들(`data.js`)에 없고** `GET /api/adult/works` 가
+  인증 세션에만 내려줍니다(`Cache-Control: private, no-store`). 미인증 세션에는 표지 이름만(teaser).
+  `/api/works` 목록·리뷰·해금(`/api/spend`)·`/api/me` 리뷰 묶음도 미인증 세션에서는 19+ 를 제외합니다.
+- **크리에이터 스튜디오**: `19+ 전용 작품으로 등록` 스위치(성인인증 계정만). `POST /api/works` 는 `adult:true` 를
+  인증 계정에만 허용하고, 노골적 표현이 들어간 제목·본문은 400으로 막습니다.
+- **인증 해제**: `POST /api/adult/revoke` (계정 전체). 해제 즉시 19+ 목록·재생이 다시 잠깁니다.
+- 콘텐츠 원칙: 19+ 작품도 **노골적인 성적 묘사 없이** 성숙한 로맨스·느와르·스릴러의 분위기와 서사만 다룹니다.
 
 ## 화면
 
@@ -61,7 +79,13 @@
 | GET | `/api/chat/ranking` | 최근 7일 대화 랭킹(DB 집계) |
 | POST | `/api/chat/send` | 대화 전송 → Gemini 대사·추천답변 |
 | GET/POST | `/api/chat/sessions` | 대화 세션 |
-| POST | `/api/works` | 크리에이터 스튜디오 작품 등록 |
+| GET | `/api/adult/status` | 19+ 인증 상태(세션) |
+| POST | `/api/adult/verify` | 생년월일+약관 동의로 성인인증(만 19세 미만 403) |
+| POST | `/api/adult/challenge` | 본인인증사 연동용 일회용 ticket |
+| POST | `/api/adult/provider` | 본인인증사 서명 결과 수신(HMAC-SHA256, ticket 1회) |
+| POST | `/api/adult/revoke` | 성인인증 해제(계정 전체) |
+| GET | `/api/adult/works` | 19+ 작품 목록(인증 세션 전용, 미인증은 teaser만) |
+| POST | `/api/works` | 크리에이터 스튜디오 작품 등록(`adult:true`는 인증 계정만) |
 | DELETE | `/api/works/{id}` | 내가 올린 작품 내리기(운영자용 `/api/admin/works/{id}` 는 `x-admin-token`) |
 | GET | `/api/tts` | 낭독 MP3(`text`, `voice`, `tone`) |
 

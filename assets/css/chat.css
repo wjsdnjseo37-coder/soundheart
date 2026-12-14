@@ -7,7 +7,7 @@
 @keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 
 /* ---------- 로비 캐러셀 ---------- */
-.ch-hero { position: relative; border-radius: var(--r-lg); overflow: hidden; height: 320px; background: radial-gradient(120% 140% at 78% 18%, rgba(255, 45, 120, .22), rgba(139, 92, 246, .14) 42%, rgba(12, 12, 20, .96) 72%), #0b0b13; margin-top: 6px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); }
+.ch-hero { position: relative; border-radius: var(--r-lg); overflow: hidden; height: 320px; background: radial-gradient(120% 140% at 78% 18%, rgba(217, 80, 108, .22), rgba(139, 92, 246, .14) 42%, rgba(12, 12, 20, .96) 72%), #0b0b13; margin-top: 6px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); }
 .ch-slide { position: absolute; inset: 0; opacity: 0; transition: opacity .6s var(--ease); display: block; }
 .ch-slide.on { opacity: 1; }
 .ch-slide img { position: absolute; right: 4%; top: -2%; height: 108%; width: auto; object-fit: cover; object-position: 50% 18%;
@@ -15,7 +15,7 @@
   mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.35) 14%, #000 38%); }
 .ch-slide-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8, 8, 16, .92) 0%, rgba(8, 8, 16, .74) 30%, rgba(8, 8, 16, .18) 52%, transparent 72%), linear-gradient(0deg, rgba(8, 8, 16, .82), transparent 55%); }
 .ch-slide-copy { position: absolute; left: 44px; bottom: 38px; right: 40%; color: #fff; }
-.ch-kicker { display: inline-flex; font-size: 11px; font-weight: 800; letter-spacing: .05em; color: #ffd2e2; background: rgba(255, 45, 120, .22); border: 1px solid rgba(255, 45, 120, .45); padding: 3px 9px; border-radius: 99px; }
+.ch-kicker { display: inline-flex; font-size: 11px; font-weight: 800; letter-spacing: .05em; color: #ffd2e2; background: rgba(217, 80, 108, .22); border: 1px solid rgba(217, 80, 108, .45); padding: 3px 9px; border-radius: 99px; }
 .ch-quote { font-size: clamp(17px, 2vw, 25px); font-weight: 800; line-height: 1.45; margin: 14px 0 8px; letter-spacing: -.02em; word-break: keep-all; }
 .ch-sub { font-size: 12.5px; color: rgba(255, 255, 255, .74); }
 .ch-slide-cta { display: inline-flex; align-items: center; gap: 6px; margin-top: 16px; height: 36px; padding: 0 16px; border-radius: 99px; background: #fff; color: #14141a; font-weight: 800; font-size: 12.5px; }
@@ -189,7 +189,7 @@
 .col-veil span { font-size: 8.5px; line-height: 1.35; font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,.8); }
 .col-tier { position: absolute; left: 5px; top: 5px; font-size: 8px; font-weight: 800; color: #fff; background: rgba(10, 10, 18, .6); padding: 2px 5px; border-radius: 4px; }
 .col-tier.pr { background: rgba(139, 92, 246, .85); }
-.col-tier.ex { background: rgba(255, 45, 120, .9); }
+.col-tier.ex { background: rgba(217, 80, 108, .9); }
 .col-body { padding: 9px 9px 9px 0; display: grid; gap: 3px; align-content: center; }
 .col-body b { font-size: 12px; letter-spacing: -.01em; }
 .col-body p { margin: 0; font-size: 10.5px; color: var(--dim); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -255,7 +255,7 @@
 .msg-body { min-width: 0; display: grid; gap: 4px; justify-items: start; }
 .narr { font-size: 11.5px; color: var(--dim); font-style: italic; line-height: 1.6; padding-left: 2px; word-break: keep-all; }
 .bubble { font-size: 13.5px; line-height: 1.68; background: var(--card); border: 1px solid var(--line); border-radius: 4px 14px 14px 14px; padding: 10px 14px; word-break: keep-all; white-space: pre-wrap; }
-.msg.u .bubble { background: linear-gradient(120deg, var(--pink), #e0488a); border: 0; color: #fff; border-radius: 14px 4px 14px 14px; }
+.msg.u .bubble { background: linear-gradient(120deg, #b8455f, #8f3450); border: 0; color: #fff; border-radius: 14px 4px 14px 14px; }
 .msg-say { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--dim); padding: 3px 7px; border-radius: 99px; border: 1px solid var(--line); }
 .msg-say:hover { color: var(--pink-2); border-color: rgba(255,45,120,.4); }
 .msg-say.ring { color: var(--pink); border-color: var(--pink); background: var(--pink-soft); }

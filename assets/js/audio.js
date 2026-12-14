@@ -373,7 +373,7 @@ window.SH_AUDIO = (() => {
   function speechAvailable() { return NEURAL.on || ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window); }
 
   // ---- 시각화: 잔잔한 파형 ----
-  function drawWave(canvas, analyser, colorA = '#ff2d78', colorB = '#8b5cf6') {
+  function drawWave(canvas, analyser, colorA = '#d9506c', colorB = '#7a6bd8') {
     if (!canvas || !analyser) return;
     const ctx2d = canvas.getContext('2d');
     const dpr = window.devicePixelRatio || 1;
