@@ -340,6 +340,12 @@ window.SH_AUDIO = (() => {
       const live = () => this._seq === seq;
       try { a.pause(); } catch (e) {}
       a.src = url;
+      // 배속은 서버에서 다시 합성하지 않고 재생 속도로 즉시 적용합니다(끊김 없음, 음높이 유지).
+      try {
+        a.preservesPitch = true;
+        a.mozPreservesPitch = true;
+        a.playbackRate = Math.min(2, Math.max(0.5, Number(o.playbackRate) || 1));
+      } catch (e) {}
       a.onended = () => { if (live()) finish(); };
       a.onerror = () => { if (live()) { finish(); ttsReport('neural', false, 'media-error'); } };
       if (o.engine && o.engine.duck) o.engine.duck(true);
@@ -376,6 +382,12 @@ window.SH_AUDIO = (() => {
       }
     },
     _finish() { try { if (this._cur) this._cur(); } catch (e) {} this._cur = null; },
+    /** 재생 중인 줄의 배속만 바꿉니다(다시 받지 않음). */
+    rate(r) {
+      const a = this.el;
+      if (!a) return;
+      try { a.preservesPitch = true; a.playbackRate = Math.min(2, Math.max(0.5, Number(r) || 1)); } catch (e) {}
+    },
     /** 다음 줄을 미리 받아 두어 줄 사이 침묵을 줄입니다. */
     prefetch(text, o) {
       if (!this.on) return;
@@ -444,6 +456,8 @@ window.SH_AUDIO = (() => {
   function speak(text, rate = 1, opts) {
     const o = Object.assign({}, opts || {});
     if (!o.tone) o.tone = 'warm';
+    // 배속은 받아 둔 음성의 재생 속도로 넘깁니다(서버 재합성 없음).
+    if (o.playbackRate == null && rate && Math.abs(rate - 1) > .01) o.playbackRate = rate;
     if (NEURAL.on) {
       NEURAL.play(text, o).then((ok) => {
         // 첫 실패는 다음 줄에서 다시 시도하고, 같은 일이 반복될 때만 기기 음성으로 내려갑니다.

@@ -20,8 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def api(base: str, path: str) -> dict:
     with urllib.request.urlopen(base + path, timeout=120) as r:
         body = r.read()
-        head = dict(r.headers)
-    return {"status": r.status, "headers": head, "bytes": len(body)}
+        return {"status": r.status, "headers": {k.lower(): v for k, v in r.headers.items()}, "bytes": len(body)}
 
 
 def main():
@@ -77,11 +76,12 @@ def main():
         }""")
         out["player"] = {"chip": chip, "audio": st}
 
-        # 1.25배속이 실제 발성에도 반영되는지
+        # 1.25배속 — 다시 받지 않고 재생 속도만 바뀌는지
+        before = page.evaluate("() => { const el = window.SH_AUDIO.neural.el; return el ? {t: el.currentTime, rate: el.playbackRate} : null; }")
         page.click('#speedGroup [data-rate="1.25"]')
-        page.wait_for_timeout(3500)
-        st25 = page.evaluate("() => { const el = window.SH_AUDIO.neural.el; return el ? {t: Math.round(el.currentTime*10)/10, src: el.src} : null; }")
-        out["rate125"] = st25
+        page.wait_for_timeout(1200)
+        st25 = page.evaluate("() => { const el = window.SH_AUDIO.neural.el; return el ? {t: Math.round(el.currentTime*10)/10, rate: el.playbackRate, paused: el.paused, src: el.src} : null; }")
+        out["rate125"] = {"before": before, "after": st25}
 
         page.click("#voiceChip")
         page.wait_for_timeout(600)

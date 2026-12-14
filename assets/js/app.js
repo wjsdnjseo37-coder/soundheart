@@ -1521,7 +1521,11 @@
     setRate(r) {
       this.rate = r;
       $$('#speedGroup button').forEach((b) => b.classList.toggle('on', Number(b.dataset.rate) === r));
-      if (this.playing) { A.cancelSpeech(); this.speakLine(); }
+      // 이미 받은 음성을 다시 받지 않고 재생 속도만 바꿉니다(1.25·1.5배속에서도 끊김 없음).
+      if (this.playing) {
+        if (window.SH_AUDIO && A.neural && A.neural.rate) A.neural.rate(r);
+        else { A.cancelSpeech(); this.speakLine(); }
+      }
     }
     toggleSubs() {
       this.subs = !this.subs;
@@ -1571,13 +1575,10 @@
       if (idx >= 0) this.speakText(s[idx].text);
     }
     speakText(t) {
-      const pace = this.rate && Math.abs(this.rate - 1) > .01
-        ? (this.rate > 1 ? '+' : '-') + Math.round(Math.abs(this.rate - 1) * 100) + '%'
-        : '';
       A.speak(t, this.rate, {
         voice: voiceForWork(this.work),
         tone: toneForScene(this.work.scene),
-        rateStr: pace,
+        playbackRate: this.rate,
         engine: A.engine,
       });
       const { s, idx } = this.currentLine();
