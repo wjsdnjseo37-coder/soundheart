@@ -255,7 +255,7 @@ def test_tts_preset_key_stable_and_used(monkeypatch):
     """대표작 음성(저장소 voice/)이 있으면 합성 없이 그대로 나가야 합니다."""
     import asyncio
     import server.tts as T
-    text = "천천히 숨을 고르세요. 지금부터 아주 작은 소리 하나하나를 함께 들어볼 거예요."
+    text = "비는 세 시간째 그치지 않았습니다. 골목의 간판 불빛만 젖은 아스팔트 위에서 흔들렸죠."
     fired = {"n": 0}
 
     def _boom(*a, **k):

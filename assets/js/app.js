@@ -1638,12 +1638,11 @@
   function voiceForWork(w) {
     const pref = voicePref();
     if (pref.voice) return pref.voice;
-    if (!w) return NARRATOR_VOICES[0];
-    let n = 0;
-    const key = String(w.id) + String(w.genre || '');
-    for (let i = 0; i < key.length; i++) n = (n + key.charCodeAt(i) * (i + 3)) % 97;
-    if (w.genre === 'romance' && n % 2 === 0) return 'ko-KR-InJoonNeural';
-    return NARRATOR_VOICES[n % NARRATOR_VOICES.length];
+    // 장르에 어울리는 성우를 기본으로 둡니다(ASMR·드라마 = 선희, 로맨스·느와르·스릴러 = 인준).
+    const byGenre = { asmr: 'ko-KR-SunHiNeural', drama: 'ko-KR-SunHiNeural',
+      romance: 'ko-KR-InJoonNeural', noir: 'ko-KR-InJoonNeural', thriller: 'ko-KR-InJoonNeural' };
+    if (w && byGenre[w.genre]) return byGenre[w.genre];
+    return NARRATOR_VOICES[0];
   }
   function toneForScene(scene) {
     const pref = voicePref();

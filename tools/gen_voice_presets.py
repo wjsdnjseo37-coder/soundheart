@@ -34,13 +34,13 @@ TONE_BY_SCENE = {"rain": "sleepy", "night": "sleepy", "snow": "sleepy", "library
                  "cafe": "warm", "city": "calm", "room": "warm", "garden": "warm"}
 
 
+VOICE_BY_GENRE = {"asmr": "ko-KR-SunHiNeural", "drama": "ko-KR-SunHiNeural",
+                  "romance": "ko-KR-InJoonNeural", "noir": "ko-KR-InJoonNeural",
+                  "thriller": "ko-KR-InJoonNeural"}
+
+
 def voice_for(work_id: str, genre: str) -> str:
-    n = 0
-    for i, ch in enumerate(str(work_id) + str(genre or "")):
-        n = (n + ord(ch) * (i + 3)) % 97
-    if genre == "romance" and n % 2 == 0:
-        return "ko-KR-InJoonNeural"
-    return NARRATOR_VOICES[n % len(NARRATOR_VOICES)]
+    return VOICE_BY_GENRE.get(genre or "", NARRATOR_VOICES[0])
 
 
 def read_catalog() -> tuple[list[dict], dict[str, list[str]]]:
