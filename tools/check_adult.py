@@ -185,6 +185,10 @@ def main():
             adult_works = [w for w in (me2.get("artistWorks") or []) if w.get("adult")]
             out["checks"]["studio_adult_work"] = adult_works[0]["title"] if adult_works else None
 
+            # 시험용 19+ 작품 정리(라이브 DB 에 남기지 않음)
+            if adult_works:
+                page.evaluate("async (id) => { await fetch('/api/works/' + encodeURIComponent(id), {method:'DELETE'}); }", adult_works[0]["id"])
+
             # 인증 해제 → 다시 잠김
             page.goto(base + "/#/adult", wait_until="networkidle")
             page.wait_for_timeout(600)

@@ -1070,3 +1070,11 @@ svg { display: block; }
 .gate-dob select:focus { outline: none; border-color: var(--pink); box-shadow: 0 0 0 3px rgba(217, 80, 108, .16); }
 .gate { background-color: #14121a; }
 [data-theme="light"] .gate { background-color: #fff; }
+
+/* 장르 카드 — 390px 에서 이름·설명이 단어 중간에서 끊기지 않게 */
+.genre-card .cc-name { word-break: keep-all; line-height: 1.25; font-size: 15px; }
+.genre-card .cc-tag { word-break: keep-all; -webkit-line-clamp: 2; }
+@media (max-width: 720px) {
+  .genre-card .cc-name { font-size: 14px; }
+  .genre-card { padding: 12px 10px !important; }
+}

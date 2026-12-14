@@ -44,7 +44,7 @@ async def _same_origin(request: Request, call_next):
             if origin.split("://")[-1].rstrip("/") != host:
                 return JSONResponse({"ok": False, "error": "cross_site_blocked"}, status_code=403)
     return await call_next(request)
-BUILD = "2026-12-15-adult-dark-1"
+BUILD = "2026-12-15-adult-dark-2"
 
 
 # ---------------------------------------------------------------- helpers

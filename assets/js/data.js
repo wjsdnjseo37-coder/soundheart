@@ -5,11 +5,11 @@
  */
 window.SH_DATA = (() => {
   const GENRES = [
-    { id: 'romance', name: '심야 로맨스', icon: '🥃', desc: '자정 이후, 어른의 감정으로 듣는 로맨스' },
-    { id: 'thriller', name: '스릴러', icon: '🕯', desc: '숨죽여 듣게 되는 밤의 서스펜스' },
-    { id: 'noir', name: '느와르', icon: '🌫', desc: '비 내리는 골목, 선택의 대가' },
-    { id: 'asmr', name: '힐링 ASMR', icon: '🎧', desc: '하루를 내려놓는 심야 사운드' },
-    { id: 'drama', name: '오디오 드라마', icon: '🎭', desc: '목소리로 완성되는 한 편의 드라마' },
+    { id: 'romance', name: '심야 로맨스', icon: '🥃', desc: '자정 이후의 로맨스' },
+    { id: 'thriller', name: '스릴러', icon: '🕯', desc: '숨죽이는 밤의 서스펜스' },
+    { id: 'noir', name: '느와르', icon: '🌫', desc: '비 내리는 골목의 선택' },
+    { id: 'asmr', name: '힐링 ASMR', icon: '🎧', desc: '하루를 내려놓는 소리' },
+    { id: 'drama', name: '오디오 드라마', icon: '🎭', desc: '목소리로 완성하는 드라마' },
   ];
 
   const CREATORS = [

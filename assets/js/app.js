@@ -761,7 +761,7 @@
       <div class="grid-cards" style="grid-template-columns:repeat(3,minmax(0,1fr))">
         ${D.GENRES.map((g) => {
           const n = visWorks().filter((w) => w.genre === g.id).length;
-          return `<a class="creator-card" href="#/genre/${g.id}" style="flex-direction:column;align-items:flex-start;gap:8px">
+          return `<a class="creator-card genre-card" href="#/genre/${g.id}" style="flex-direction:column;align-items:flex-start;gap:8px">
             <div style="font-size:26px">${g.icon}</div>
             <div class="cc-name">${g.name}</div>
             <div class="cc-tag">${g.desc}</div>
