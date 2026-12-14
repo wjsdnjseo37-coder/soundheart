@@ -143,7 +143,16 @@ def main():
               const r = await fetch('/api/tts?text=' + encodeURIComponent('비가 오는 날엔 유난히 누군가가 보고 싶어지지 않나요') + '&voice=ko-KR-SunHiNeural&tone=calm');
               const b = await r.arrayBuffer();
               return {status: r.status, type: r.headers.get('content-type'), bytes: b.byteLength,
-                      voice: r.headers.get('x-tts-voice')};
+                      voice: r.headers.get('x-tts-voice'), engine: r.headers.get('x-tts-engine')};
+            }""")
+            # 대표작은 미리 만든 음성(preset)으로 즉시 나와야 합니다.
+            tts_preset = page.evaluate("""async () => {
+              const line = '비는 세 시간째 그치지 않았습니다. 골목의 간판 불빛만 젖은 아스팔트 위에서 흔들렸죠.';
+              const t0 = performance.now();
+              const r = await fetch('/api/tts?text=' + encodeURIComponent(line) + '&voice=ko-KR-InJoonNeural&tone=calm');
+              const b = await r.arrayBuffer();
+              return {ms: Math.round(performance.now() - t0), engine: r.headers.get('x-tts-engine'),
+                      bytes: b.byteLength, type: r.headers.get('content-type')};
             }""")
             tts_play = page.evaluate("""async () => {
               window.SH_AUDIO.setNeural(true);
@@ -155,15 +164,32 @@ def main():
             }""")
 
             # 오디오툰 재생 (낭독이 서버 음성으로 나가는지)
-            page.goto(base + "/#/play/w01", wait_until="networkidle")
+            page.goto(base + "/#/play/w13", wait_until="networkidle")
             page.wait_for_timeout(1200)
             page.click("#bigPlay")
             page.wait_for_timeout(3500)
             player_voice = page.evaluate("""() => {
               const el = window.SH_AUDIO.neural.el;
-              return el ? {paused: el.paused, t: Math.round(el.currentTime*10)/10, dur: Math.round((el.duration||0)*10)/10, src: el.src.includes('/api/tts')} : null;
+              return el ? {paused: el.paused, t: Math.round(el.currentTime*10)/10, dur: Math.round((el.duration||0)*10)/10, src: el.src.includes('/api/tts'), voice: el.src.match(/voice=([^&]+)/)?.[1] || null} : null;
             }""")
+            chip = page.inner_text("#voiceChip")
             shot(page, "08-player")
+
+            # AI 성우 목소리 바꾸기 (390px)
+            page.click("#voiceChip")
+            page.wait_for_timeout(500)
+            shot(page, "08b-voice-picker")
+            page.click('#vpVoices [data-voice="ko-KR-HyunsuMultilingualNeural"]')
+            page.wait_for_timeout(2500)
+            page.click('#vpTones [data-tone="narrate"]')
+            page.wait_for_timeout(3000)
+            shot(page, "08c-voice-picked")
+            page.click("#vpDone")
+            page.wait_for_timeout(900)
+            chip_after = page.inner_text("#voiceChip")
+            voice_pref = page.evaluate("() => localStorage.getItem('soundheart.voice.v1')")
+            shot(page, "08d-voice-changed")
+            page.evaluate("() => localStorage.removeItem('soundheart.voice.v1')")
 
             # AI 캐릭터 대화
             page.goto(base + "/#/chat", wait_until="networkidle")
@@ -263,7 +289,9 @@ def main():
                 "live_feed_excerpt": feed[:160],
                 "ranking_excerpt": ranking_text[:200],
                 "studio_works": studio_works, "studio_cleanup": studio_cleanup,
-                "tts": tts, "tts_play": tts_play, "player_voice": player_voice, "chat_voice": chat_voice,
+                "tts": tts, "tts_preset": tts_preset, "tts_play": tts_play, "player_voice": player_voice,
+                "voice_chip": {"before": chip, "after": chip_after, "saved": voice_pref},
+                "chat_voice": chat_voice,
                 "console_errors": errors,
                 "request_failures": [f for f in netfails if "favicon" not in f],
             }

@@ -259,9 +259,26 @@ window.SH_AUDIO = (() => {
 
   // ---- 신경망 음성(서버 /api/tts) ----
   // 기기 음성(speechSynthesis) 대신 서버에서 만든 자연스러운 한국어 MP3 를 재생합니다.
-  // 서버가 없거나 네트워크가 막히면 아래 legacySpeak 로 조용히 내려갑니다.
+  // 휴대폰 브라우저는 "사용자 터치" 없이는 소리를 막으므로, 화면의 첫 터치에서 조용한 오디오로
+  // 한 번 풀어 두고(unlock) 이후에는 같은 오디오 요소를 계속 씁니다. 막히면 스스로 다시 시도하고,
+  // 그래도 안 될 때만 기기 음성으로 내려갑니다.
+  const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+  let reported = false;
+  function ttsReport(path, ok, err) {
+    try {
+      // 성공은 세션당 한 번만, 실패는 그때그때 남깁니다(휴대폰에서 무슨 소리가 났는지 확인용).
+      if (path === 'neural' && ok && reported) return;
+      if (path === 'neural' && ok) reported = true;
+      fetch('/api/tts/report', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path, ok: !!ok, err: String(err || '').slice(0, 110) }),
+      }).catch(() => {});
+    } catch (e) {}
+  }
+
   const NEURAL = {
-    on: false, el: null, pre: new Map(),
+    on: true, el: null, pre: new Map(), fails: 0, quietUntil: 0,
     enable(v) { this.on = !!v; },
     available() { return this.on; },
     url(text, o) {
@@ -274,48 +291,94 @@ window.SH_AUDIO = (() => {
       if (o.pitch) p.set('pitch', o.pitch);
       return '/api/tts?' + p.toString();
     },
+    element() {
+      if (this.el) return this.el;
+      const a = (window.document || document).createElement('audio');
+      a.preload = 'auto';
+      a.setAttribute('playsinline', '');
+      a.setAttribute('webkit-playsinline', '');
+      a.setAttribute('x-webkit-airplay', 'allow');
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      this.el = a;
+      return a;
+    },
+    /** 화면 첫 터치에서 무음으로 한 번 재생해 두면 이후 자동재생이 막히지 않습니다. */
+    unlock() {
+      const a = this.element();
+      if (a.dataset.unlocked === '1') return a;
+      a.dataset.unlocked = '1';
+      try {
+        a.src = SILENT;
+        const p = a.play();
+        if (p && p.catch) p.catch(() => { a.dataset.unlocked = ''; });
+      } catch (e) { a.dataset.unlocked = ''; }
+      return a;
+    },
     stop() {
-      if (!this.el) return;
-      try { this.el.pause(); this.el.removeAttribute('src'); this.el.load(); } catch (e) {}
-      this.el = null;
+      const a = this.el;
+      if (!a) return;
+      try { a.pause(); a.removeAttribute('src'); a.load(); } catch (e) {}
     },
     async play(text, o) {
       o = o || {};
       const sentence = String(text || '').replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
       if (!sentence || !this.on) return false;
+      if (Date.now() < this.quietUntil) return false;
       const url = this.url(sentence, o);
-      this.stop();
-      const el = new Audio();
-      el.preload = 'auto';
-      el.volume = o.volume == null ? 1 : o.volume;
-      el.src = url;
-      this.el = el;
-      const eng = o.engine;
+      const a = this.element();
       let done = false;
       const finish = () => {
         if (done) return;
         done = true;
-        if (eng && eng.duck) eng.duck(false);
+        if (o.engine && o.engine.duck) o.engine.duck(false);
       };
-      if (eng && eng.duck) eng.duck(true);
-      el.addEventListener('ended', finish, { once: true });
-      el.addEventListener('error', finish, { once: true });
+      try { a.pause(); } catch (e) {}
+      a.src = url;
+      a.addEventListener('ended', finish, { once: true });
+      a.addEventListener('error', () => { finish(); ttsReport('neural', false, 'media-error'); }, { once: true });
+      if (o.engine && o.engine.duck) o.engine.duck(true);
       try {
-        await el.play();
+        await a.play();
+        this.fails = 0;
+        ttsReport('neural', true);
         return true;
       } catch (e) {
-        finish();
-        if (this.el === el) this.el = null;
-        return false;
+        // 아직 사용자 터치가 없거나 로딩이 덜 된 경우 — 한 번 더 시도합니다.
+        this.unlock();
+        try {
+          a.src = url;
+          await new Promise((res) => {
+            const t = setTimeout(res, 1200);
+            a.addEventListener('canplay', () => { clearTimeout(t); res(); }, { once: true });
+            try { a.load(); } catch (x) {}
+          });
+          await a.play();
+          this.fails = 0;
+          ttsReport('neural', true);
+          return true;
+        } catch (e2) {
+          this.fails += 1;
+          if (this.fails >= 4) this.quietUntil = Date.now() + 60000;  // 한동안은 기기 음성
+          ttsReport('neural', false, (e2 && (e2.name || e2.message)) || String(e2));
+          finish();
+          return false;
+        }
       }
     },
-    /** 다음 문장을 미리 받아 두어 문장 사이 침박을 줄입니다. */
+    /** 다음 줄을 미리 받아 두어 줄 사이 침묵을 줄입니다. */
     prefetch(text, o) {
       if (!this.on) return;
       const sentence = String(text || '').replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
       if (!sentence) return;
       const url = this.url(sentence, o || {});
-      if (this.pre.has(url) || this.pre.size > 24) return;
+      if (this.pre.has(url)) return;
+      while (this.pre.size > 5) {
+        const k = this.pre.keys().next().value;
+        const old = this.pre.get(k);
+        this.pre.delete(k);
+        try { old.removeAttribute('src'); old.load(); } catch (e) {}
+      }
       const a = new Audio();
       a.preload = 'auto';
       a.src = url;
@@ -323,6 +386,17 @@ window.SH_AUDIO = (() => {
       this.pre.set(url, a);
     },
   };
+
+  // 첫 터치·키 입력에서 오디오를 풀어 둡니다(휴대폰 자동재생 제한 회피).
+  function primeOnce() {
+    NEURAL.unlock();
+    ['pointerdown', 'touchstart', 'keydown'].forEach((ev) =>
+      document.removeEventListener(ev, primeOnce, true));
+  }
+  if (typeof document !== 'undefined') {
+    ['pointerdown', 'touchstart', 'keydown'].forEach((ev) =>
+      document.addEventListener(ev, primeOnce, true));
+  }
 
   // ---- 한국어 낭독(기기 음성) ----
   let koVoice = null;
@@ -338,7 +412,8 @@ window.SH_AUDIO = (() => {
   }
   let speakTimer = null;
   function legacySpeak(text, rate = 1) {
-    if (!('speechSynthesis' in window) || !text) return false;
+    if (!('speechSynthesis' in window) || !text) { ttsReport('browser', false, 'no-speech'); return false; }
+    ttsReport('browser', true);
     try {
       speechSynthesis.cancel();
       clearTimeout(speakTimer);
@@ -353,14 +428,17 @@ window.SH_AUDIO = (() => {
     } catch (e) { return false; }
   }
   /**
-   * 낭독. opts: { voice, tone, engine, volume }
-   *  - 서버 음성이 있으면 MP3 재생, 실패하면 기기 음성으로 내려갑니다.
+   * 낭독. opts: { voice, tone, engine, volume, rateStr }
+   *  - 서버 음성이 있으면 MP3 재생, 네트워크·자동재생이 계속 막힐 때만 기기 음성으로 내려갑니다.
    */
   function speak(text, rate = 1, opts) {
     const o = Object.assign({}, opts || {});
     if (!o.tone) o.tone = 'warm';
     if (NEURAL.on) {
-      NEURAL.play(text, o).then((ok) => { if (!ok) legacySpeak(text, rate); });
+      NEURAL.play(text, o).then((ok) => {
+        // 첫 실패는 다음 줄에서 다시 시도하고, 같은 일이 반복될 때만 기기 음성으로 내려갑니다.
+        if (!ok && (NEURAL.fails >= 2 || Date.now() < NEURAL.quietUntil)) legacySpeak(text, rate);
+      });
       return true;
     }
     return legacySpeak(text, rate);

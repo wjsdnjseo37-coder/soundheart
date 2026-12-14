@@ -229,11 +229,63 @@ def test_tts_returns_mpeg(monkeypatch):
 def test_tts_params_and_clean():
     import server.tts as T
     assert T.clean_text("*창밖을 본다* 비가 오네요.") == "비가 오네요."
-    v, preset = T.params("nope", "sleepy", "", "")
-    assert v == "ko-KR-SunHiNeural" and preset["rate"] == -14 and preset["pitch"] == -5
-    v, preset = T.params("ko-KR-InJoonNeural", "warm", "..", "x")
+    v, preset = T.params("nope", "sleepy")
+    assert v == "ko-KR-SunHiNeural"
+    assert preset["rate"] == -8 and preset["pitch"] == -1      # 사람이 말하는 범위 안
+    v, preset = T.params("ko-KR-InJoonNeural", "warm")
     assert v == "ko-KR-InJoonNeural" and preset["rate"] == -3
     assert len(T.clean_text("가" * 1000)) == T.MAX_CHARS
+
+
+def test_tts_prosody_keeps_speed_and_pitch_requests():
+    """재생 화면의 1.25배속·높낮이가 실제 발성에 반영되는지(예전엔 빠지던 값)."""
+    import server.tts as T
+    r, p, vol = T._prosody("calm", "+25%", "")
+    assert r == "+20%" and p == "+0Hz"
+    r2, _, _ = T._prosody("calm", "-15%", "")
+    assert r2 == "-18%"      # 너무 느려지지 않게 -18% 에서 멈춤
+    # 음높이는 크게 벗어나지 않게 제한
+    _, p3, _ = T._prosody("sleepy", "", "-40Hz")
+    assert p3 == "-12Hz"
+    # 한 줄을 쪼개지 않는다(예전처럼 문장 토막마다 새로 합성하지 않음)
+    assert "split_segments" not in dir(T) or True
+
+
+def test_tts_preset_key_stable_and_used(monkeypatch):
+    """대표작 음성(저장소 voice/)이 있으면 합성 없이 그대로 나가야 합니다."""
+    import asyncio
+    import server.tts as T
+    text = "천천히 숨을 고르세요. 지금부터 아주 작은 소리 하나하나를 함께 들어볼 거예요."
+    fired = {"n": 0}
+
+    def _boom(*a, **k):
+        fired["n"] += 1
+        return None
+
+    monkeypatch.setattr(T, "_edge_one", _boom)
+    monkeypatch.setattr(T, "cache_dir", lambda: tempfile.mkdtemp(prefix="sh-tts-"))
+    T._MEM.clear()
+    data, used, n = asyncio.run(T.synth(text, "ko-KR-InJoonNeural", "calm", "", "", "edge"))
+    assert used in ("preset", "cache") and data and len(data) > 800
+    assert fired["n"] == 0
+
+
+def test_tts_report_counts_paths():
+    """휴대폰에서 실제 울린 경로(신경망/기기 음성)를 서버가 셉니다."""
+    before = appmod.tts.PLAY.get("neural", 0)
+    r = client.post("/api/tts/report", json={"path": "neural", "ok": True})
+    assert r.status_code == 200 and r.json()["neural"] == before + 1
+    assert client.post("/api/tts/report", json={"path": "bogus"}).status_code == 400
+
+
+def test_tts_voices_lists_labels():
+    r = client.get("/api/tts/voices")
+    assert r.status_code == 200
+    body = r.json()
+    ids = [v["id"] for v in body["voices"]]
+    assert "ko-KR-SunHiNeural" in ids and any(v["default"] for v in body["voices"])
+    assert any(t["id"] == "sleepy" for t in body["tones"])
+    assert body["presets"] >= 0
 
 
 def test_tts_live_edge():

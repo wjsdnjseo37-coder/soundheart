@@ -46,7 +46,7 @@ async def _same_origin(request: Request, call_next):
             if origin.split("://")[-1].rstrip("/") != host:
                 return JSONResponse({"ok": False, "error": "cross_site_blocked"}, status_code=403)
     return await call_next(request)
-BUILD = "2026-12-15-adult-dark-3"
+BUILD = "2026-12-15-voice-natural-1"
 
 
 # ---------------------------------------------------------------- helpers
@@ -440,8 +440,20 @@ def health():
 # ---------------------------------------------------------------- 음성(신경망 TTS)
 @app.get("/api/tts/voices")
 def api_tts_voices():
-    return {"ok": True, "voices": [{"id": k, **v} for k, v in tts.VOICES.items()],
-            "tones": [{"id": k, **v} for k, v in tts.TONES.items()]}
+    """고를 수 있는 AI 성우와 분위기(톤). 재생 화면의 목소리 선택이 이 목록을 씁니다."""
+    return {"ok": True,
+            "voices": [{"id": k, "label": v.get("label", k), "gender": v.get("gender", ""),
+                        "default": bool(v.get("default")), "toneHint": TONE_HINT.get(k, "")}
+                       for k, v in tts.VOICES.items()],
+            "tones": [{"id": k, "label": v.get("label", k)} for k, v in tts.TONES.items()],
+            "presets": tts.stats().get("presets", 0)}
+
+
+TONE_HINT = {
+    "ko-KR-SunHiNeural": "차분한 심야톤",
+    "ko-KR-InJoonNeural": "낮게 깔리는 서사톤",
+    "ko-KR-HyunsuMultilingualNeural": "깊고 느린 낭독톤",
+}
 
 
 @app.get("/api/tts")
@@ -449,8 +461,8 @@ async def api_tts(text: str, voice: str = "", tone: str = "warm", rate: str = ""
                   engine: str = ""):
     """낭독 MP3. 오디오툰·쇼츠·보이스톡이 모두 이 길로 소리를 받습니다.
 
-    지문(*...*)은 읽지 않고, 문장부호로 끊어 문장마다 속도·음높이·쉼을 다르게 줍니다.
-    Gemini TTS 가 되면 감정 연기를, 안 되면 edge-tts + 후처리로 내려갑니다.
+    지문(*...*)은 읽지 않고, 한 줄을 통째로 자연스러운 속도·음높이로 읽습니다.
+    대표작은 저장소에 미리 만든 음성(preset)을, 나머지는 서버 캐시를 돌려줍니다.
     """
     sentence = tts.clean_text(text)
     if not sentence:
@@ -470,6 +482,26 @@ async def api_tts(text: str, voice: str = "", tone: str = "warm", rate: str = ""
         "Access-Control-Expose-Headers": "X-TTS-Engine, X-TTS-Voice, X-TTS-Segments, X-TTS-Tone",
     }
     return Response(content=data, media_type="audio/mpeg", headers=headers)
+
+
+VOICE_LABELS = {k: v.get("label", k) for k, v in tts.VOICES.items()}
+
+@app.post("/api/tts/report")
+async def api_tts_report(request: Request):
+    """화면이 실제로 울린 경로(신경망 MP3 / 기기 음성)를 알려 줍니다.
+
+    휴대폰 브라우저가 자동재생을 막아 기계음으로 내려가는 일을 놓치지 않으려고 둡니다.
+    개인정보는 남기지 않고 횟수만 셉니다.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    path = _clean((body or {}).get("path"), 20)
+    if path not in ("neural", "browser"):
+        raise HTTPException(400, "알 수 없는 경로예요")
+    return {"ok": True, **tts.note_play(path, bool((body or {}).get("ok", True)),
+                                        _clean((body or {}).get("err"), 120))}
 
 
 @app.get("/api/tts/diag")

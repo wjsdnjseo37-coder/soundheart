@@ -1,15 +1,18 @@
-"""사운드하트 음성 — 감정·호흡을 살린 신경망 낭독.
+"""사운드하트 음성 — 한 줄을 통째로 읽는 신경망 낭독.
 
 왜 이렇게 만드나
-- 예전에는 문장 전체를 edge-tts 에 한 번에 넣어서, 아나운서가 뉴스 읽듯 밋밋하게 들렸습니다.
-- 지금은 ① 지문(*...*)을 소리 내지 않고 ② 문장부호로 문장을 쪼개 ③ 문장마다 속도·음높이·쉼을
-  다르게 주고 ④ 쉼(무음)을 실제로 넣은 뒤 ⑤ 따뜻한 EQ·아주 옅은 잔향·라우드니스 정규화를 겁니다.
+- 예전에는 한 줄을 문장부호로 2~3토막 내어 **따로 합성해 이어 붙였습니다**. 토막마다 억양이
+  새로 시작하니 문장이 끊기고, 톤을 -14%·-5Hz 로 눌러 늘어지고, 마스터링에서 3.2k·7.2k 를
+  깎아 먹먹하게 들렸습니다(사용자 지적: "AI 목소리 너무 이상해").
+- 지금은 ① 지문(*...*)만 걷어 내고 ② **한 줄을 한 번에** 합성해 문장 안 억양이 자연스럽고
+  ③ 속도·음높이는 사람이 말하는 범위(-8% 이내, 음높이 0)로만 주고 ④ 마스터링은 존재감을
+  살리는 얕은 보정(고역 살짝, 약한 디에서, 라이트 컴프레션, 라우드니스)만 겁니다.
 - 엔진은 두 가지입니다.
-  1) Gemini TTS(오리건 릴레이 경유) — 실제 감정 연기가 가능한 음성. 키가 있고 릴레이가 TTS 모델을
-     통과시키면 이쪽을 먼저 씁니다(SH_TTS_ENGINE=gemini|auto).
-  2) edge-tts — 키 없이 쓰는 신경망 음성. 위 후처리를 거쳐 낭독기 느낌을 크게 줄였습니다.
-  한쪽이 실패하면 다른 쪽으로 조용히 내려갑니다.
-- 같은 문장·같은 설정은 디스크/메모리 캐시에서 즉시 돌려줍니다.
+  1) edge-tts — 키 없이 쓰는 한국어 신경망 음성(기본). 발음이 정확하고 2~3초에 만들어집니다.
+  2) Gemini TTS(오리건 릴레이 경유) — 감정 연기가 좋지만 문장당 10~40초가 걸려 기본은 꺼 둡니다
+     (SH_TTS_ENGINE=gemini 로만 켜집니다). 실패하면 edge 로 조용히 내려갑니다.
+- 같은 줄·같은 설정은 ① 저장소에 미리 만들어 둔 대표작 음성(voice/) ② 메모리 ③ 임시디스크
+  순서로 돌려주므로, 첫 클릭에도 기다림이 없습니다.
 """
 
 from __future__ import annotations
@@ -27,34 +30,36 @@ import wave
 from collections import OrderedDict
 
 VOICES = {
-    "ko-KR-SunHiNeural": {"label": "다정한 여성", "gender": "f", "default": True, "gemini": "Aoede"},
-    "ko-KR-InJoonNeural": {"label": "차분한 남성", "gender": "m", "gemini": "Charon"},
-    "ko-KR-HyunsuMultilingualNeural": {"label": "낮고 깊은 남성", "gender": "m", "gemini": "Fenrir"},
+    "ko-KR-SunHiNeural": {"label": "선희 · 다정한 여성", "gender": "f", "default": True, "gemini": "Aoede"},
+    "ko-KR-InJoonNeural": {"label": "인준 · 차분한 남성", "gender": "m", "gemini": "Charon"},
+    "ko-KR-HyunsuMultilingualNeural": {"label": "현수 · 낮고 깊은 남성", "gender": "m", "gemini": "Fenrir"},
 }
 
-# 톤 = 캐릭터·장면 분위기. (rate %, pitch Hz, volume %)
+# 톤 = 장면 분위기. (rate %, pitch Hz, volume %) — 사람이 말할 때의 범위를 넘지 않게 둡니다.
+# 음높이를 크게 내리면 남의 목소리를 흉내 낸 것처럼 들려서 0~-2Hz 안에서만 움직입니다.
 TONES = {
-    "warm": {"rate": -3, "pitch": -1, "volume": 0, "label": "다정하게", "gem": "warm, affectionate and intimate"},
-    "calm": {"rate": -8, "pitch": -3, "volume": -2, "label": "차분하게", "gem": "calm, low and unhurried"},
-    "sleepy": {"rate": -14, "pitch": -5, "volume": -6, "label": "나른하게(ASMR)", "gem": "sleepy, whisper-soft ASMR"},
-    "play": {"rate": 4, "pitch": 3, "volume": 3, "label": "장난스럽게", "gem": "playful and teasing"},
-    "narrate": {"rate": -9, "pitch": -3, "volume": -2, "label": "낭독", "gem": "gentle storytelling"},
-    "sad": {"rate": -12, "pitch": -4, "volume": -3, "label": "조용히 가라앉아", "gem": "quiet, sad and tender"},
-    "love": {"rate": -7, "pitch": 1, "volume": -1, "label": "설레는 마음", "gem": "shy, warm and fluttery"},
+    "warm": {"rate": -3, "pitch": 0, "volume": 0, "label": "다정하게", "gem": "warm, affectionate and intimate"},
+    "calm": {"rate": -5, "pitch": 0, "volume": -1, "label": "차분하게", "gem": "calm, low and unhurried"},
+    "sleepy": {"rate": -8, "pitch": -1, "volume": -2, "label": "나른하게(ASMR)", "gem": "sleepy, whisper-soft ASMR"},
+    "narrate": {"rate": -4, "pitch": -1, "volume": -1, "label": "낭독", "gem": "gentle storytelling"},
+    "love": {"rate": -3, "pitch": 1, "volume": 0, "label": "설레는 마음", "gem": "shy, warm and fluttery"},
+    "sad": {"rate": -6, "pitch": -1, "volume": -2, "label": "조용히 가라앉아", "gem": "quiet, sad and tender"},
+    "play": {"rate": 2, "pitch": 2, "volume": 2, "label": "장난스럽게", "gem": "playful and teasing"},
 }
 
 MAX_CHARS = 420
-MAX_SEGMENTS = 9
+PRESET_VERSION = "v2"          # 마스터링·발성 방식을 바꾸면 올립니다(미리 만든 음성 무효화).
 _MEM: OrderedDict[str, bytes] = OrderedDict()
 _MEM_MAX = 300
 _LOCKS: dict[str, asyncio.Lock] = {}
+PLAY = {"neural": 0, "browser": 0, "last": "", "fails": 0}   # 휴대폰에서 실제로 무엇이 울렸는지
 
 GEMINI_TTS_MODEL = os.environ.get("SH_TTS_MODEL") or "gemini-2.5-flash-preview-tts"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def cache_dir() -> str:
-    d = os.environ.get("SH_TTS_DIR") or os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".data", "tts")
+    d = os.environ.get("SH_TTS_DIR") or os.path.join(ROOT, ".data", "tts")
     try:
         os.makedirs(d, exist_ok=True)
     except Exception:
@@ -62,7 +67,13 @@ def cache_dir() -> str:
     return d
 
 
-# ---------------------------------------------------------------- text → 연기 단위
+def preset_dirs() -> list[str]:
+    """저장소에 함께 올린 대표작 음성 폴더(배포해도 사라지지 않는 곳)."""
+    env = os.environ.get("SH_TTS_PRESET_DIR")
+    return [env] if env else [os.path.join(ROOT, "voice")]
+
+
+# ---------------------------------------------------------------- text
 _STAGE = re.compile(r"\*[^*]*\*|\([^)]{0,40}(?:웃|바라|고개|숨|손|눈|입|말|걷|앉|일어|돌아|내밀|들|씀|흔)[^)]{0,40}\)")
 
 
@@ -73,77 +84,11 @@ def clean_text(text: str) -> str:
     t = re.sub(r"（[^）]*）", " ", t)
     t = re.sub(r"\[[^\]]*\]", " ", t)
     t = _STAGE.sub(" ", t)
-    t = t.replace("“", "").replace("”", "").replace("\"", "")
+    t = t.replace("“", "").replace("”", "").replace('"', "")
     t = re.sub(r"[#*_`>{}|]", " ", t)
     t = re.sub(r"[ \t]+", " ", t)
     t = re.sub(r"\s*([,\.!?…~])\s*", r"\1 ", t)
     return t.strip()[:MAX_CHARS]
-
-
-def _split_long(chunk: str, limit: int = 42) -> list[str]:
-    """긴 문장은 쉼표·연결어미 근처에서 한 호흡 단위로 자른다."""
-    if len(chunk) <= limit:
-        return [chunk]
-    out, buf = [], ""
-    for piece in re.split(r"(?<=[,、])\s*", chunk):
-        if len(buf) + len(piece) > limit and buf:
-            out.append(buf.strip())
-            buf = piece
-        else:
-            buf += piece
-    if buf.strip():
-        out.append(buf.strip())
-    # 아직 길면 어절 단위로
-    final = []
-    for c in out:
-        while len(c) > limit * 1.6:
-            cut = c.rfind(" ", 0, limit)
-            if cut < limit * 0.5:
-                cut = limit
-            final.append(c[:cut].strip())
-            c = c[cut:].strip()
-        if c:
-            final.append(c)
-    return final
-
-
-def split_segments(text: str) -> list[dict]:
-    """문장부호 기준으로 나누고, 문장마다 쉼 길이를 정한다."""
-    t = clean_text(text)
-    if not t:
-        return []
-    raw = re.findall(r"[^.!?…]+[.!?…]*|[.!?…]+", t)
-    sentences: list[str] = []
-    for r in raw:
-        r = r.strip()
-        if not r:
-            continue
-        if r in ".!?…":
-            if sentences:
-                sentences[-1] += r
-            continue
-        sentences.append(r)
-    segs: list[dict] = []
-    for si, sent in enumerate(sentences):
-        tail = sent[-3:]
-        kind = "end"
-        pause = 340
-        if "?" in tail:
-            kind, pause = "question", 420
-        elif "!" in tail:
-            kind, pause = "exclaim", 360
-        elif "…" in tail or "..." in tail:
-            kind, pause = "trail", 560
-        elif sent.endswith(","):
-            kind, pause = "clause", 210
-        for part in _split_long(sent):
-            p = pause if part is sent or sent.endswith(part) else 190
-            if part.endswith(","):
-                p = 200
-            segs.append({"text": part, "pause": p, "kind": kind})
-            if len(segs) >= MAX_SEGMENTS:
-                return segs
-    return segs
 
 
 # ---------------------------------------------------------------- 엔진
@@ -158,11 +103,24 @@ def _ffmpeg() -> str:
         return ""
 
 
-def _edge_one(text: str, voice: str, rate: str, pitch: str, volume: str) -> bytes | None:
+def _run_async(coro):
+    """동기 코드(FastAPI 스레드풀·스크립트) 어디서 불려도 asyncio 루프를 만들어 돌린다."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    # 이미 도는 루프 안이면 별도 스레드에서 실행
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+        return ex.submit(asyncio.run, coro).result()
+
+
+def _edge_one(text: str, voice: str, rate: str, pitch: str, volume: str, timeout: float = 20) -> bytes | None:
     try:
         import edge_tts
     except Exception:
         return None
+
     async def _run():
         comm = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, volume=volume)
         buf = bytearray()
@@ -170,20 +128,20 @@ def _edge_one(text: str, voice: str, rate: str, pitch: str, volume: str) -> byte
             if chunk.get("type") == "audio":
                 buf.extend(chunk["data"])
         return bytes(buf) if len(buf) > 400 else None
+
+    async def _guarded():
+        return await asyncio.wait_for(_run(), timeout=timeout)
+
     try:
-        return asyncio.run(_run())
+        return _run_async(_guarded())
     except Exception:
-        try:
-            loop = asyncio.get_event_loop()
-            return loop.run_until_complete(_run())
-        except Exception:
-            return None
+        return None
 
 
 _LAST: dict = {"gemini": "", "ms": 0}
 
 
-def _gemini_one(text: str, voice: str, tone: str, timeout: float = 18) -> bytes | None:
+def _gemini_one(text: str, voice: str, tone: str, timeout: float = 25) -> bytes | None:
     """Gemini TTS — 감정 연기가 들어간 PCM(24kHz) 을 돌려준다. 실패하면 None."""
     key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("SH_GEMINI_API_KEY") or "").strip()
     if not key:
@@ -254,7 +212,7 @@ def _mp3_to_pcm(data: bytes, sample_rate: int = 24000) -> bytes:
         return b""
 
 
-def _trim_pcm(pcm: bytes, sample_rate: int = 24000, thresh: int = 200) -> bytes:
+def _trim_pcm(pcm: bytes, sample_rate: int = 24000, thresh: int = 120) -> bytes:
     """앞뒤의 군더더기 무음을 잘라낸다(edge-tts 가 붙이는 0.5초 안팎의 여백)."""
     if not pcm:
         return pcm
@@ -266,17 +224,18 @@ def _trim_pcm(pcm: bytes, sample_rate: int = 24000, thresh: int = 200) -> bytes:
         return pcm
     win = max(1, sample_rate // 100)  # 10ms
     n = len(a)
+    if n < win * 4:
+        return pcm
     first, last = 0, n
     for i in range(0, n - win, win):
         if max(abs(x) for x in a[i:i + win:4]) > thresh:
-            first = max(0, i - win)  # 10ms 여유
+            first = max(0, i - win)
             break
     for i in range(n - win, 0, -win):
         if max(abs(x) for x in a[i:i + win:4]) > thresh:
             last = min(n, i + win * 2)
             break
-    f = _fade(a[first:last])
-    return f
+    return _fade(a[first:last])
 
 
 def _fade(a) -> bytes:
@@ -308,24 +267,24 @@ def _pcm_to_wav(pcm: bytes, sample_rate: int = 24000) -> bytes:
     return buf.getvalue()
 
 
+# 사람 목소리를 살리는 최소 보정만 — 먹먹하게 만드는 컷과 인공 잔향은 넣지 않습니다.
+MASTER_CHAIN = (
+    "highpass=f=70,"
+    "equalizer=f=150:t=q:w=1.0:g=1.4,"          # 가슴을 울리는 아주 얕은 온기
+    "equalizer=f=420:t=q:w=1.2:g=-0.8,"         # 코맹맹이만 살짝
+    "equalizer=f=2700:t=q:w=1.4:g=0.8,"         # 말소리 존재감
+    "equalizer=f=6800:t=q:w=1.8:g=-1.2,"        # 치찰음만 부드럽게
+    "acompressor=threshold=0.12:ratio=2.2:attack=10:release=170,"
+    "loudnorm=I=-16:TP=-1.5:LRA=7"
+)
+
+
 def _master(wav: bytes, mp3: bool = True) -> bytes:
-    """따뜻한 EQ + 옅은 잔향 + 라우드니스 정규화. ffmpeg 이 없으면 원본을 돌려준다."""
     ff = _ffmpeg()
     if not ff:
         return wav
-    chain = (
-        "highpass=f=75,"
-        "equalizer=f=190:t=q:w=1.1:g=2.4,"          # 가슴을 울리는 온기
-        "equalizer=f=340:t=q:w=1.4:g=-1.2,"         # 코맹맹이 완화
-        "equalizer=f=3200:t=q:w=1.6:g=-2.2,"        # 아나운서 특유의 쨍함 제거
-        "equalizer=f=7200:t=q:w=1.2:g=-3.0,"        # 치찰음 부드럽게
-        "acompressor=threshold=0.09:ratio=2.6:attack=8:release=180,"
-        "aecho=0.8:0.72:26:0.055,"                    # 아주 옅은 방 울림
-        "loudnorm=I=-16:TP=-1.6:LRA=9"
-    )
-    cmd = [ff, "-v", "error", "-f", "wav", "-i", "pipe:0",
-           "-af", chain, "-ar", "24000", "-ac", "1"]
-    cmd += ["-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"] if mp3 else ["-f", "wav", "pipe:1"]
+    cmd = [ff, "-v", "error", "-f", "wav", "-i", "pipe:0", "-af", MASTER_CHAIN, "-ar", "24000", "-ac", "1"]
+    cmd += ["-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3", "pipe:1"] if mp3 else ["-f", "wav", "pipe:1"]
     try:
         p = subprocess.run(cmd, input=wav, capture_output=True, timeout=90)
         if p.returncode == 0 and len(p.stdout) > 800:
@@ -335,89 +294,98 @@ def _master(wav: bytes, mp3: bool = True) -> bytes:
     return wav
 
 
-def _concat_mp3(frames: list[bytes], sample_rate: int = 24000) -> bytes:
-    """ffmpeg 이 없을 때: MP3 프레임을 그대로 이어 붙인다(재생은 됨)."""
-    return b"".join(frames)
-
-
-# ---------------------------------------------------------------- 합성
-def _key(text: str, voice: str, tone: str, engine: str) -> str:
-    raw = f"{engine}|{voice}|{tone}|{text}".encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()[:40]
-
-
-def params(voice: str | None, tone: str | None, rate: str | None = None, pitch: str | None = None):
+# ---------------------------------------------------------------- 설정
+def params(voice: str | None, tone: str | None):
     v = voice if voice in VOICES else next(k for k, x in VOICES.items() if x.get("default"))
     preset = TONES.get((tone or "warm").strip(), TONES["warm"])
     return v, preset
 
 
-def _prosody(seg: dict, tone: str, idx: int) -> tuple[str, str, str]:
-    """문장 하나의 속도·음높이·음량. 문장부호와 톤, 아주 작은 흔들림."""
+def _offset(value: str, limit: int = 40) -> int:
+    """'1.25배속' 의 '+25%', '‑40Hz' 같은 값을 정수로. 부호를 존중하고 범위만 제한합니다."""
+    m = re.search(r"[-+]?\d+(?:\.\d+)?", str(value or ""))
+    if not m:
+        return 0
+    try:
+        return max(-limit, min(limit, int(round(float(m.group(0))))))
+    except Exception:
+        return 0
+
+
+def _prosody(tone: str, rate: str = "", pitch: str = "") -> tuple[str, str, str]:
     p = TONES.get(tone, TONES["warm"])
-    rate = p["rate"]
-    pitch = p["pitch"]
-    vol = p["volume"]
-    k = seg["kind"]
-    if k == "question":
-        pitch += 3
-        rate += 1
-    elif k == "exclaim":
-        rate += 5
-        pitch += 4
-        vol += 6
-    elif k == "trail":
-        rate -= 7
-    if seg["text"].endswith("~") or "~" in seg["text"]:
-        rate += 2
-        pitch += 2
-    seed = sum(ord(c) for c in seg["text"][:12]) + idx * 7
-    rate += (seed % 5) - 2
-    pitch += ((seed // 3) % 3) - 1
-    rate = max(-45, min(35, rate))
-    pitch = max(-25, min(25, pitch))
-    return f"{rate:+d}%", f"{pitch:+d}Hz", f"{max(-40, min(30, vol)):+d}%"
+    r = max(-18, min(30, p["rate"] + _offset(rate, 30)))
+    pt = max(-12, min(12, p["pitch"] + _offset(pitch, 12)))
+    return f"{r:+d}%", f"{pt:+d}Hz", f"{p['volume']:+d}%"
+
+
+def _key(text: str, voice: str, tone: str, rate: str = "", pitch: str = "") -> str:
+    raw = f"{voice}|{tone}|{PRESET_VERSION}|{rate}|{pitch}|{text}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:40]
+
+
+def _preset_key(text: str, voice: str, tone: str) -> str:
+    """1.0배속 기본 음성 — 저장소에 미리 만들어 둔 파일 이름."""
+    raw = f"{voice}|{tone}|{PRESET_VERSION}|{text}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:40]
+
+
+def _engine_order(engine: str) -> list[str]:
+    """기본은 edge-tts.
+
+    Gemini TTS 는 문장당 10~40초가 걸려(오리건 릴레이) 실시간 재생에 쓰지 않습니다.
+    SH_TTS_ENGINE=gemini 로만 켭니다.
+    """
+    forced = (engine or os.environ.get("SH_TTS_ENGINE") or "auto").strip().lower()
+    if forced == "gemini":
+        return ["gemini", "edge"] if time.time() >= _GEMINI_DOWN_UNTIL else ["edge"]
+    return ["edge"]
 
 
 _GEMINI_DOWN_UNTIL = 0.0
 
 
-def _engine_order(engine: str) -> list[str]:
-    """기본은 edge-tts. Gemini TTS 는 명시적으로 요청했고 최근 실패가 없을 때만.
-
-    오리건 릴레이가 TTS 모델을 25초 안에 돌려주지 못하는 것을 /api/tts/diag 로 확인했습니다.
-    자동 모드에서 Gemini 를 먼저 부르면 매 요청이 25초씩 기다리게 되어, edge 를 먼저 씁니다.
-    """
-    forced = (engine or os.environ.get("SH_TTS_ENGINE") or "auto").strip().lower()
-    if forced in ("edge", "edge-tts"):
-        return ["edge"]
-    if forced == "gemini":
-        return ["edge"] if time.time() < _GEMINI_DOWN_UNTIL else ["gemini", "edge"]
-    return ["edge"]
+def _lookup_preset(pkey: str) -> bytes | None:
+    for d in preset_dirs():
+        try:
+            path = os.path.join(d, pkey + ".mp3")
+            if os.path.exists(path) and os.path.getsize(path) > 800:
+                return open(path, "rb").read()
+        except Exception:
+            continue
+    return None
 
 
+# ---------------------------------------------------------------- 합성
 async def synth(text: str, voice: str = "", tone: str = "warm",
                 rate: str = "", pitch: str = "", engine: str = "") -> tuple[bytes | None, str, int]:
-    """(MP3 bytes, 사용한 엔진, 문장 수). 실패하면 (None, '', 0)."""
-    segs = split_segments(text)
-    if not segs:
+    """(MP3 bytes, 사용한 경로, 문장 수). 실패하면 (None, '', 0)."""
+    line = clean_text(text)
+    if not line:
         return None, "", 0
-    v, preset = params(voice, tone)
-    order = _engine_order(engine)
-    # 캐시 키에는 원문이 아니라 정리된 문장들을 쓴다
-    norm = " | ".join(s["text"] for s in segs)
-    key = _key(norm, v, tone or "warm", "+".join(order))
+    v, _ = params(voice, tone)
+    tone = (tone or "warm").strip()
+    r, pt, vol = _prosody(tone, rate, pitch)
+    no_speed = not _offset(rate, 30) and not _offset(pitch, 12)
+    key = _key(line, v, tone, "" if no_speed else r, "" if no_speed else pt)
 
     hit = _MEM.get(key)
     if hit:
         _MEM.move_to_end(key)
-        return hit, "cache", len(segs)
+        return hit, "cache", 1
+
+    if no_speed:
+        preset = _lookup_preset(_preset_key(line, v, tone))
+        if preset:
+            _remember(key, preset)
+            return preset, "preset", 1
+
     path = os.path.join(cache_dir(), key + ".mp3")
     try:
         if os.path.exists(path) and os.path.getsize(path) > 800:
             data = open(path, "rb").read()
             _remember(key, data)
-            return data, "cache", len(segs)
+            return data, "cache", 1
     except Exception:
         pass
 
@@ -425,82 +393,53 @@ async def synth(text: str, voice: str = "", tone: str = "warm",
     async with lock:
         hit = _MEM.get(key)
         if hit:
-            return hit, "cache", len(segs)
-        used = ""
-        data = None
-        for eng in order:
+            return hit, "cache", 1
+        data, used = None, ""
+        for eng in _engine_order(engine):
             try:
-                if eng == "gemini":
-                    # 감정 연기가 좋지만 느릴 수 있다 — 30초를 넘기면 edge 로 내려간다
-                    data, used = await asyncio.wait_for(_build(segs, v, tone or "warm", eng), timeout=30)
-                else:
-                    data, used = await _build(segs, v, tone or "warm", eng)
+                data, used = await _build(line, v, tone, eng, r, pt, vol)
             except asyncio.TimeoutError:
                 data, used = None, ""
-                globals()["_GEMINI_DOWN_UNTIL"] = time.time() + 600
+            except Exception:
+                data, used = None, ""
             if data:
                 break
             if eng == "gemini":
                 globals()["_GEMINI_DOWN_UNTIL"] = time.time() + 600
         if not data:
-            return None, "", len(segs)
+            return None, "", 0
         try:
             with open(path, "wb") as f:
                 f.write(data)
         except Exception:
             pass
         _remember(key, data)
-        return data, used, len(segs)
+        return data, used, 1
 
 
-async def _build(segs: list[dict], voice: str, tone: str, engine: str) -> tuple[bytes | None, str]:
-    """문장별로 합성해 쉼을 넣고, 마지막에 한 번만 마스터링한다."""
-    items: list[tuple[bytes, int, bool]] = []   # (오디오, 뒤 쉼 ms, PCM 여부)
-    usable = [(i, s) for i, s in enumerate(segs) if s["text"].strip()]
+async def _build(line: str, voice: str, tone: str, engine: str,
+                 rate: str, pitch: str, volume: str) -> tuple[bytes | None, str]:
+    """한 줄을 통째로 합성하고 한 번만 마스터링합니다(문장 토막내기 없음)."""
     if engine == "gemini":
-        for i, seg in usable:
-            raw = await asyncio.to_thread(_gemini_one, seg["text"].strip(), voice, tone)
-            if not raw:
-                return None, ""
-            pcm = raw if raw[:2] not in (b"\xff\xfb", b"\xff\xf3") else _mp3_to_pcm(raw)
-            if not pcm:
-                return None, ""
-            items.append((_trim_pcm(pcm), seg["pause"], True))
-    else:
-        # 문장끼리 독립적이므로 동시에 합성한다(첫 소리까지 기다리는 시간을 1/3로).
-        sem = asyncio.Semaphore(4)
-
-        async def one(i, seg):
-            async with sem:
-                r, p, vol = _prosody(seg, tone, i)
-                return await asyncio.to_thread(_edge_one, seg["text"].strip(), voice, r, p, vol)
-
-        got = await asyncio.gather(*[one(i, s) for i, s in usable], return_exceptions=True)
-        for (i, seg), mp3 in zip(usable, got):
-            if isinstance(mp3, Exception) or not mp3:
-                return None, ""
-            items.append((mp3, seg["pause"], False))
-    if not items:
-        return None, ""
-
-    if engine == "gemini":
-        pcm_all = b"".join(a + _silence(ms) for a, ms, _ in items)
-        out = await asyncio.to_thread(_master, _pcm_to_wav(pcm_all), True)
+        raw = await asyncio.to_thread(_gemini_one, line, voice, tone)
+        if not raw:
+            return None, ""
+        pcm = raw if raw[:2] not in (b"\xff\xfb", b"\xff\xf3") else _mp3_to_pcm(raw)
+        if not pcm:
+            return None, ""
+        out = await asyncio.to_thread(_master, _pcm_to_wav(_trim_pcm(pcm)), True)
         return (out, "gemini") if out else (None, "")
 
-    if _ffmpeg():
-        pcm_all = bytearray()
-        for audio, ms, is_pcm in items:
-            pcm = audio if is_pcm else _trim_pcm(_mp3_to_pcm(audio))
-            if not pcm:
-                return None, ""
-            pcm_all.extend(pcm)
-            pcm_all.extend(_silence(ms))
-        out = await asyncio.to_thread(_master, _pcm_to_wav(bytes(pcm_all)), True)
-        if out:
-            return out, "edge+master"
+    mp3 = await asyncio.to_thread(_edge_one, line, voice, rate, pitch, volume)
+    if not mp3:
         return None, ""
-    return _concat_mp3([a for a, _, _ in items]), "edge"
+    if not _ffmpeg():
+        return mp3, "edge"
+    pcm = _mp3_to_pcm(mp3)
+    if not pcm:
+        return mp3, "edge"
+    out = await asyncio.to_thread(_master, _pcm_to_wav(_trim_pcm(pcm)), True)
+    return (out, "edge+master") if out else (mp3, "edge")
 
 
 def _remember(key: str, data: bytes):
@@ -517,9 +456,31 @@ def stats() -> dict:
         size = sum(os.path.getsize(os.path.join(d, f)) for f in files)
     except Exception:
         files, size = [], 0
+    presets = 0
+    for pd in preset_dirs():
+        try:
+            presets += len([f for f in os.listdir(pd) if f.endswith(".mp3")])
+        except Exception:
+            pass
     return {"voices": len(VOICES), "memory": len(_MEM), "disk_files": len(files), "disk_bytes": size,
+            "presets": presets, "preset_version": PRESET_VERSION,
             "engine": (os.environ.get("SH_TTS_ENGINE") or "auto"), "ffmpeg": bool(_ffmpeg()),
-            "gemini_tts": bool((os.environ.get("GEMINI_API_KEY") or "").strip())}
+            "gemini_tts": bool((os.environ.get("GEMINI_API_KEY") or "").strip()),
+            "play": dict(PLAY)}
+
+
+def note_play(path: str, ok: bool = True, err: str = "") -> dict:
+    """화면이 알려 준 실제 재생 경로를 모읍니다(휴대폰에서 신경망 음성이 울렸는지 확인용)."""
+    k = "neural" if path != "browser" else "browser"
+    PLAY[k] = int(PLAY.get(k, 0)) + 1
+    if not ok:
+        PLAY["fails"] = int(PLAY.get("fails", 0)) + 1
+    PLAY["last"] = f"{time.strftime('%H:%M:%S')} {k}{' 실패' if not ok else ''} {err[:80]}"
+    try:
+        print(f"[tts] play {PLAY['last']}", flush=True)
+    except Exception:
+        pass
+    return dict(PLAY)
 
 
 def duration_of(data: bytes) -> float:
@@ -557,14 +518,30 @@ def duration_of(data: bytes) -> float:
     return 0.0
 
 
-def diag_gemini(text: str, voice: str = "", tone: str = "warm") -> dict:
-    """Gemini TTS 한 문장 진단 — 릴레이가 TTS 모델을 통과시키는지 확인."""
+def diag_gemini(text: str = "", voice: str = "", tone: str = "warm") -> dict:
+    """Gemini TTS 한 줄 진단 — 릴레이가 TTS 모델을 통과시키는지 확인."""
     v, _ = params(voice, tone)
     t0 = time.time()
-    data = _gemini_one(text or "안녕하세요, 오늘 밤은 별이 참 많네요.", v, tone or "warm", timeout=25)
+    data = _gemini_one(text or "안녕하세요, 오늘 밤은 별이 참 많네요.", v, tone or "warm", timeout=45)
     ms = int((time.time() - t0) * 1000)
     if not data:
         globals()["_GEMINI_DOWN_UNTIL"] = time.time() + 600
     return {"ok": bool(data), "ms": ms, "bytes": len(data) if data else 0,
             "model": GEMINI_TTS_MODEL, "voice": v, "error": _LAST.get("gemini", ""),
             "key": bool((os.environ.get("GEMINI_API_KEY") or "").strip())}
+
+
+def preview_plan(lines: list[tuple[str, str, str]]) -> list[dict]:
+    """미리 만들어야 할 (목소리·톤·줄) 목록 — 도구(gen_voice_presets)가 씁니다."""
+    out, seen = [], set()
+    for voice, tone, text in lines:
+        line = clean_text(text)
+        if not line:
+            continue
+        v, _ = params(voice, tone)
+        k = _preset_key(line, v, (tone or "warm").strip())
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append({"key": k, "voice": v, "tone": (tone or "warm").strip(), "text": line})
+    return out

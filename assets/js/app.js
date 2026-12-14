@@ -1225,6 +1225,74 @@
     return [...(state.reviews[w.id] || []), ...seeds];
   }
 
+  function voiceBarHTML(w) {
+    const v = voiceForWork(w);
+    const t = toneForScene(w.scene);
+    return `<div class="voice-bar" id="voiceBar">
+      <button class="voice-chip" id="voiceChip" type="button" aria-label="AI 성우 목소리 바꾸기">
+        <span class="vc-ico">${icon('mic', 14)}</span>
+        <span class="vc-text"><span class="vc-kicker">AI 성우</span><b>${esc(voiceName(v))}</b><span class="vc-dot">·</span><span class="vc-tone">${esc(toneLabel(t))}</span></span>
+        <span class="vc-go">목소리 변경</span>
+      </button>
+    </div>`;
+  }
+
+  function openVoicePicker(work) {
+    const v = voiceForWork(work);
+    const t = toneForScene(work.scene);
+    const sample = (work.script && work.script[0] && work.script[0].text) || '오늘 밤도 조용히, 목소리로 함께 있겠습니다.';
+    openModal(`<button class="modal-close" data-close>${icon('close', 18)}</button>
+      <h3>AI 성우 목소리</h3>
+      <p class="vp-desc">작품과 밤의 분위기에 맞춰 고르세요. 고른 목소리는 다음 재생부터 이 기기에 남습니다.</p>
+      <div class="vp-list" id="vpVoices">
+        ${VOICE_LIST.map((x) => `<button class="vp-item ${x.id === v ? 'on' : ''}" type="button" data-voice="${x.id}">
+          <span class="vp-name">${esc(x.name)}</span>
+          <span class="vp-hint">${esc(x.hint)}</span>
+          <span class="vp-check">${x.id === v ? icon('check', 15) : ''}</span>
+        </button>`).join('')}
+      </div>
+      <div class="vp-tones" id="vpTones">
+        ${TONE_LIST.map((x) => `<button class="vp-tone ${x.id === t ? 'on' : ''}" type="button" data-tone="${x.id}">${esc(x.label)}</button>`).join('')}
+      </div>
+      <div class="vp-actions">
+        <button class="btn-ghost" id="vpPreview" type="button">미리 듣기</button>
+        <button class="btn-pink" id="vpDone" type="button">이 목소리로 들을게요</button>
+      </div>`);
+    const pick = { voice: v, tone: t };
+    const paint = () => {
+      $$('#vpVoices [data-voice]').forEach((b) => {
+        const on = b.dataset.voice === pick.voice;
+        b.classList.toggle('on', on);
+        const c = b.querySelector('.vp-check');
+        if (c) c.innerHTML = on ? icon('check', 15) : '';
+      });
+      $$('#vpTones [data-tone]').forEach((b) => b.classList.toggle('on', b.dataset.tone === pick.tone));
+    };
+    $$('#vpVoices [data-voice]').forEach((b) => b.addEventListener('click', () => {
+      pick.voice = b.dataset.voice; paint();
+      A.speak(sample, 1, { voice: pick.voice, tone: pick.tone });
+    }));
+    $$('#vpTones [data-tone]').forEach((b) => b.addEventListener('click', () => {
+      pick.tone = b.dataset.tone; paint();
+      A.speak(sample, 1, { voice: pick.voice, tone: pick.tone });
+    }));
+    $('#vpPreview').addEventListener('click', () => A.speak(sample, 1, { voice: pick.voice, tone: pick.tone }));
+    $('#vpDone').addEventListener('click', () => {
+      setVoicePref({ voice: pick.voice, tone: pick.tone });
+      closeModal();
+      const bar = $('#voiceBar');
+      if (bar && work) bar.outerHTML = voiceBarHTML(work);
+      bindVoiceChip(work);
+      if (activePlayer && activePlayer.playing) { A.cancelSpeech(); activePlayer.speakLine(); }
+      toast(`AI 성우 · ${voiceName(pick.voice)} (${toneLabel(pick.tone)})로 들려드릴게요`);
+    });
+  }
+
+  function bindVoiceChip(work) {
+    const b = $('#voiceChip');
+    if (b) b.addEventListener('click', () => openVoicePicker(work));
+  }
+
   function playView(w, epIdx) {
     const ep = w.episodes[epIdx] || w.episodes[0];
     const c = D.creatorById(w.creator) || {
@@ -1280,6 +1348,8 @@
               <button class="pc-vol" id="pcMute" aria-label="음소거">${icon('volume', 18)}</button>
             </div>
           </div>`}
+
+          ${(w.audioByEp && w.audioByEp[ep.n]) ? '' : voiceBarHTML(w)}
 
           <div class="play-info">
             <h1>${esc(w.title)}</h1>
@@ -1535,7 +1605,39 @@
   let pendingAutoplay = false;
   // 작품·장면에 맞는 목소리와 분위기(실서비스 음성)
   const NARRATOR_VOICES = ['ko-KR-SunHiNeural', 'ko-KR-SunHiNeural', 'ko-KR-InJoonNeural'];
+  const VOICE_KEY = 'soundheart.voice.v1';
+  const VOICE_LIST = [
+    { id: 'ko-KR-SunHiNeural', name: '선희', hint: '차분한 심야톤' },
+    { id: 'ko-KR-InJoonNeural', name: '인준', hint: '낮게 깔리는 서사톤' },
+    { id: 'ko-KR-HyunsuMultilingualNeural', name: '현수', hint: '깊고 느린 낭독톤' },
+  ];
+  const TONE_LIST = [
+    { id: 'sleepy', label: '나른하게' }, { id: 'calm', label: '차분하게' }, { id: 'warm', label: '다정하게' },
+    { id: 'narrate', label: '낭독' }, { id: 'love', label: '설레는' }, { id: 'sad', label: '가라앉아' },
+    { id: 'play', label: '장난스럽게' },
+  ];
+  function voicePref() {
+    try { return JSON.parse(localStorage.getItem(VOICE_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function setVoicePref(v) {
+    const p = Object.assign(voicePref(), v || {});
+    try { localStorage.setItem(VOICE_KEY, JSON.stringify(p)); } catch (e) {}
+  }
+  function voiceName(id) {
+    const v = VOICE_LIST.find((x) => x.id === id) || VOICE_LIST[0];
+    return v.name;
+  }
+  function voiceHint(id) {
+    const v = VOICE_LIST.find((x) => x.id === id) || VOICE_LIST[0];
+    return v.hint;
+  }
+  function toneLabel(id) {
+    const t = TONE_LIST.find((x) => x.id === id);
+    return t ? t.label : '차분하게';
+  }
   function voiceForWork(w) {
+    const pref = voicePref();
+    if (pref.voice) return pref.voice;
     if (!w) return NARRATOR_VOICES[0];
     let n = 0;
     const key = String(w.id) + String(w.genre || '');
@@ -1544,6 +1646,8 @@
     return NARRATOR_VOICES[n % NARRATOR_VOICES.length];
   }
   function toneForScene(scene) {
+    const pref = voicePref();
+    if (pref.tone) return pref.tone;
     return ({ rain: 'sleepy', night: 'sleepy', snow: 'sleepy', library: 'calm',
       fire: 'calm', ocean: 'calm', forest: 'warm', aurora: 'calm',
       cafe: 'warm', city: 'calm', room: 'warm', garden: 'warm' }[scene]) || 'calm';
@@ -1561,6 +1665,7 @@
     if (!fileMode) {
       const p = new Player(work, epIdx);
       activePlayer = p;
+      bindVoiceChip(work);
     }
 
     $('#likeBtn').addEventListener('click', () => {

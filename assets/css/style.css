@@ -1089,3 +1089,63 @@ svg { display: block; }
 .studio-form input[type="file"] { width: 100%; font-size: 11.5px; color: var(--muted); padding: 9px; border-radius: 10px; border: 1px dashed var(--line-2); background: var(--card); }
 .file-stage .stage-top { z-index: 5; }
 .file-audio { margin-top: 30px; }
+
+/* ---------------- AI 성우 목소리 (재생 화면) ---------------- */
+.voice-bar { margin-top: 12px; display: flex; align-items: center; gap: 8px; }
+.voice-chip {
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-2);
+  background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.012));
+  color: var(--text); transition: border-color .2s, background .2s;
+}
+.voice-chip:hover { border-color: rgba(255,45,120,.45); }
+.voice-chip .vc-ico {
+  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255,45,120,.14); color: var(--pink); flex: 0 0 auto;
+}
+.voice-chip .vc-text { display: flex; align-items: baseline; gap: 5px; min-width: 0; flex: 1; font-size: 12.5px; }
+.voice-chip .vc-kicker { font-size: 10px; font-weight: 800; letter-spacing: .06em; color: var(--dim); text-transform: uppercase; }
+.voice-chip .vc-text b { font-size: 13.5px; font-weight: 800; letter-spacing: -.01em; }
+.voice-chip .vc-dot { color: var(--dim); }
+.voice-chip .vc-tone { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice-chip .vc-go {
+  font-size: 11px; font-weight: 700; color: var(--pink); flex: 0 0 auto;
+  padding: 4px 9px; border-radius: 99px; background: rgba(255,45,120,.1);
+}
+.vp-desc { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin: 6px 0 14px; }
+.vp-list { display: grid; gap: 8px; }
+.vp-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 12px 13px; border-radius: 11px; border: 1px solid var(--line);
+  background: var(--card); color: var(--text);
+}
+.vp-item .vp-name { font-size: 14px; font-weight: 800; }
+.vp-item .vp-hint { font-size: 11.5px; color: var(--dim); flex: 1; }
+.vp-item .vp-check { color: var(--pink); display: grid; place-items: center; width: 18px; }
+.vp-item.on { border-color: var(--pink); background: rgba(255,45,120,.09); }
+.vp-tones { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; }
+.vp-tone {
+  font-size: 12px; font-weight: 600; padding: 7px 12px; border-radius: 99px;
+  border: 1px solid var(--line); background: var(--card); color: var(--muted);
+}
+.vp-tone.on { border-color: var(--mint); color: #0b1412; background: var(--mint); }
+.vp-actions { display: flex; gap: 8px; margin-top: 18px; }
+.vp-actions .btn-ghost {
+  height: 38px; flex: 0 0 auto; padding: 0 16px; border-radius: 10px;
+  border: 1px solid var(--line-2); color: var(--text); font-weight: 700; font-size: 13px;
+}
+.vp-actions .btn-pink { flex: 1; }
+@media (max-width: 560px) {
+  .voice-bar { margin-top: 10px; }
+  .voice-chip { padding: 9px 11px; gap: 8px; }
+  .voice-chip .vc-text { font-size: 11.5px; gap: 4px; }
+  .voice-chip .vc-text b { font-size: 12.5px; }
+  .voice-chip .vc-kicker { display: none; }
+  .voice-chip .vc-tone { font-size: 11px; }
+  .voice-chip .vc-go { font-size: 10.5px; padding: 3px 8px; }
+  .voice-chip .vc-ico { width: 24px; height: 24px; }
+  .vp-item { padding: 11px 12px; }
+  .vp-item .vp-hint { font-size: 11px; }
+  .vp-actions { flex-direction: column-reverse; }
+  .vp-actions .btn-ghost, .vp-actions .btn-pink { width: 100%; }
+}
