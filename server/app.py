@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -419,6 +420,32 @@ def _startup():
     store().init()
     content.seed()
     ai.warm()
+    _warm_tts_later()
+
+
+def _warm_tts_later():
+    """19+ 전용관 대표작은 저장소에 음성을 둘 수 없어(공개 저장소) 켜질 때 조용히 미리 합성합니다.
+
+    부팅 직후 트래픽을 방해하지 않도록 10초 뒤에, 한 줄씩 친천히 합니다. SH_TTS_WARM=0 이면 하지 않습니다.
+    """
+    if os.environ.get("SH_TTS_WARM", "1") == "0":
+        return
+
+    async def run():
+        await asyncio.sleep(10)
+        try:
+            items = tts.warm_plan(adult_media.catalog())
+            await tts.warm(items)
+        except Exception as e:
+            try:
+                print(f"[tts] warm 실패: {type(e).__name__}: {e}", flush=True)
+            except Exception:
+                pass
+
+    try:
+        asyncio.get_running_loop().create_task(run())
+    except RuntimeError:
+        pass
 
 
 @app.get("/api/health")

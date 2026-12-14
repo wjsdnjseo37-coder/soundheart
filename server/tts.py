@@ -88,7 +88,7 @@ def clean_text(text: str) -> str:
     t = re.sub(r"（[^）]*）", " ", t)
     t = re.sub(r"\[[^\]]*\]", " ", t)
     t = _STAGE.sub(" ", t)
-    t = t.replace("“", "").replace("”", "").replace('"', "")
+    t = t.replace("“", "").replace("”", "").replace("‘", "").replace("’", "").replace('"', "")
     t = re.sub(r"[#*_`>{}|]", " ", t)
     t = re.sub(r"[ \t]+", " ", t)
     t = re.sub(r"\s*([,\.!?…~])\s*", r"\1 ", t)
@@ -583,3 +583,41 @@ def preview_plan(lines: list[tuple[str, str, str]]) -> list[dict]:
         seen.add(k)
         out.append({"key": k, "voice": v, "tone": (tone or "warm").strip(), "text": line})
     return out
+
+
+# 장르·장면별 기본 발성 — 화면(app.js)과 같은 규칙입니다.
+VOICE_BY_GENRE = {"asmr": "ko-KR-SunHiNeural", "drama": "ko-KR-SunHiNeural",
+                  "romance": "ko-KR-InJoonNeural", "noir": "ko-KR-InJoonNeural",
+                  "thriller": "ko-KR-InJoonNeural"}
+TONE_BY_SCENE = {"rain": "sleepy", "night": "sleepy", "snow": "sleepy", "library": "calm",
+                 "fire": "calm", "ocean": "calm", "forest": "warm", "aurora": "calm",
+                 "cafe": "warm", "city": "calm", "room": "warm", "garden": "warm"}
+
+
+def warm_plan(works: list[dict]) -> list[dict]:
+    """서버에만 있는 19+ 작품은 저장소에 음성을 둘 수 없으므로, 켜질 때 조용히 미리 합성합니다."""
+    lines = []
+    for w in works or []:
+        voice = VOICE_BY_GENRE.get(w.get("genre") or "", "ko-KR-SunHiNeural")
+        tone = TONE_BY_SCENE.get(w.get("scene") or "", "calm")
+        for line in w.get("script") or []:
+            lines.append((voice, tone, (line or {}).get("text") or ""))
+    return preview_plan(lines)
+
+
+async def warm(items: list[dict], gap: float = 0.35) -> int:
+    """한 줄씩(동시에 하지 않음) 캐시에 담아 둡니다. 실패해도 조용히 넘어갑니다."""
+    made = 0
+    for it in items:
+        try:
+            data, used, _ = await synth(it["text"], it["voice"], it["tone"])
+            if data and used not in ("preset", "cache"):
+                made += 1
+        except Exception:
+            pass
+        await asyncio.sleep(gap)
+    try:
+        print(f"[tts] warm {made}/{len(items)} ready", flush=True)
+    except Exception:
+        pass
+    return made
