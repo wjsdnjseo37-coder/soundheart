@@ -316,6 +316,8 @@ window.SH_AUDIO = (() => {
       return a;
     },
     stop() {
+      this._seq = (this._seq || 0) + 1;   // 진행 중이던 재생은 무효
+      this._finish();
       const a = this.el;
       if (!a) return;
       try { a.pause(); a.removeAttribute('src'); a.load(); } catch (e) {}
@@ -327,23 +329,28 @@ window.SH_AUDIO = (() => {
       if (Date.now() < this.quietUntil) return false;
       const url = this.url(sentence, o);
       const a = this.element();
+      // 새 줄이 시작되면 이전 줄의 대기·완료 처리는 모두 무효로 합니다(겹쳐 나지 않게).
+      this._seq = (this._seq || 0) + 1;
+      const seq = this._seq;
+      this._finish();
+      if ('speechSynthesis' in window) { try { speechSynthesis.cancel(); } catch (e) {} }
       let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        if (o.engine && o.engine.duck) o.engine.duck(false);
-      };
+      const finish = () => { if (done) return; done = true; this._cur = null; if (o.engine && o.engine.duck) o.engine.duck(false); };
+      this._cur = finish;
+      const live = () => this._seq === seq;
       try { a.pause(); } catch (e) {}
       a.src = url;
-      a.addEventListener('ended', finish, { once: true });
-      a.addEventListener('error', () => { finish(); ttsReport('neural', false, 'media-error'); }, { once: true });
+      a.onended = () => { if (live()) finish(); };
+      a.onerror = () => { if (live()) { finish(); ttsReport('neural', false, 'media-error'); } };
       if (o.engine && o.engine.duck) o.engine.duck(true);
       try {
         await a.play();
+        if (!live()) return false;
         this.fails = 0;
         ttsReport('neural', true);
         return true;
       } catch (e) {
+        if (!live()) return false;
         // 아직 사용자 터치가 없거나 로딩이 덜 된 경우 — 한 번 더 시도합니다.
         this.unlock();
         try {
@@ -353,7 +360,9 @@ window.SH_AUDIO = (() => {
             a.addEventListener('canplay', () => { clearTimeout(t); res(); }, { once: true });
             try { a.load(); } catch (x) {}
           });
+          if (!live()) return false;
           await a.play();
+          if (!live()) return false;
           this.fails = 0;
           ttsReport('neural', true);
           return true;
@@ -366,6 +375,7 @@ window.SH_AUDIO = (() => {
         }
       }
     },
+    _finish() { try { if (this._cur) this._cur(); } catch (e) {} this._cur = null; },
     /** 다음 줄을 미리 받아 두어 줄 사이 침묵을 줄입니다. */
     prefetch(text, o) {
       if (!this.on) return;

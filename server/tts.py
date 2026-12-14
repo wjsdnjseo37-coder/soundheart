@@ -51,7 +51,11 @@ MAX_CHARS = 420
 PRESET_VERSION = "v2"          # 마스터링·발성 방식을 바꾸면 올립니다(미리 만든 음성 무효화).
 _MEM: OrderedDict[str, bytes] = OrderedDict()
 _MEM_MAX = 300
+_MEM_BYTES_MAX = 24 * 1024 * 1024      # 512MB 인스턴스 — 메모리 캐시는 24MB까지만
+_MEM_ITEM_MAX = 400 * 1024             # 한 개 상한(420자 낭독은 보통 40~120KB)
+_MEM_BYTES = 0
 _LOCKS: dict[str, asyncio.Lock] = {}
+_SYNTH_SEM = asyncio.Semaphore(2)      # 동시 합성 2개 — 512MB 에서 메모리·CPU 폭주를 막습니다
 PLAY = {"neural": 0, "browser": 0, "last": "", "fails": 0}   # 휴대폰에서 실제로 무엇이 울렸는지
 
 GEMINI_TTS_MODEL = os.environ.get("SH_TTS_MODEL") or "gemini-2.5-flash-preview-tts"
@@ -302,14 +306,21 @@ def params(voice: str | None, tone: str | None):
 
 
 def _offset(value: str, limit: int = 40) -> int:
-    """'1.25배속' 의 '+25%', '‑40Hz' 같은 값을 정수로. 부호를 존중하고 범위만 제한합니다."""
-    m = re.search(r"[-+]?\d+(?:\.\d+)?", str(value or ""))
+    """'1.25배속'·'+25%'·'-40Hz' 같은 값을 정수 퍼센트로. 부호를 존중하고 범위만 제한합니다."""
+    raw = str(value or "").strip()
+    if not raw:
+        return 0
+    m = re.search(r"[-+]?\d+(?:\.\d+)?", raw)
     if not m:
         return 0
     try:
-        return max(-limit, min(limit, int(round(float(m.group(0))))))
+        num = float(m.group(0))
     except Exception:
         return 0
+    # '1.25' 처럼 배속을 그대로 보낸 경우(1.25배속 = +25%)
+    if 0.5 <= abs(num) <= 3 and ("." in m.group(0) or re.search(r"\d\s*(x|배)", raw, re.I)):
+        num = (abs(num) - 1) * 100 * (1 if num >= 0 else -1)
+    return max(-limit, min(limit, int(round(num))))
 
 
 def _prosody(tone: str, rate: str = "", pitch: str = "") -> tuple[str, str, str]:
@@ -319,8 +330,9 @@ def _prosody(tone: str, rate: str = "", pitch: str = "") -> tuple[str, str, str]
     return f"{r:+d}%", f"{pt:+d}Hz", f"{p['volume']:+d}%"
 
 
-def _key(text: str, voice: str, tone: str, rate: str = "", pitch: str = "") -> str:
-    raw = f"{voice}|{tone}|{PRESET_VERSION}|{rate}|{pitch}|{text}".encode("utf-8")
+def _key(text: str, voice: str, tone: str, rate: str = "", pitch: str = "", engine: str = "") -> str:
+    """캐시 키 — 출력에 영향을 주는 값(엔진 포함)을 모두 넣습니다. 개행·특수문자는 해시 안으로만."""
+    raw = f"{voice}|{tone}|{PRESET_VERSION}|{rate}|{pitch}|{(engine or '').strip().lower()}|{text}".encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:40]
 
 
@@ -365,9 +377,12 @@ async def synth(text: str, voice: str = "", tone: str = "warm",
         return None, "", 0
     v, _ = params(voice, tone)
     tone = (tone or "warm").strip()
+    if tone not in TONES:
+        tone = "warm"
     r, pt, vol = _prosody(tone, rate, pitch)
     no_speed = not _offset(rate, 30) and not _offset(pitch, 12)
-    key = _key(line, v, tone, "" if no_speed else r, "" if no_speed else pt)
+    eng_key = (engine or os.environ.get("SH_TTS_ENGINE") or "auto").strip().lower()
+    key = _key(line, v, tone, "" if no_speed else r, "" if no_speed else pt, eng_key)
 
     hit = _MEM.get(key)
     if hit:
@@ -395,24 +410,32 @@ async def synth(text: str, voice: str = "", tone: str = "warm",
         if hit:
             return hit, "cache", 1
         data, used = None, ""
-        for eng in _engine_order(engine):
-            try:
-                data, used = await _build(line, v, tone, eng, r, pt, vol)
-            except asyncio.TimeoutError:
-                data, used = None, ""
-            except Exception:
-                data, used = None, ""
-            if data:
-                break
-            if eng == "gemini":
-                globals()["_GEMINI_DOWN_UNTIL"] = time.time() + 600
+        try:
+            # 합성은 인스턴스 전체에서 2개까지만 — 넘치는 요청은 기다렸다가 실패하면 503
+            await asyncio.wait_for(_SYNTH_SEM.acquire(), timeout=25)
+        except asyncio.TimeoutError:
+            return None, "busy", 0
+        try:
+            for eng in _engine_order(engine):
+                try:
+                    data, used = await _build(line, v, tone, eng, r, pt, vol)
+                except asyncio.TimeoutError:
+                    data, used = None, ""
+                except Exception:
+                    data, used = None, ""
+                if data:
+                    break
+                if eng == "gemini":
+                    globals()["_GEMINI_DOWN_UNTIL"] = time.time() + 600
+        finally:
+            _SYNTH_SEM.release()
         if not data:
             return None, "", 0
         try:
             with open(path, "wb") as f:
                 f.write(data)
         except Exception:
-            pass
+            pass                       # 디스크가 막혀도 음성은 정상으로 내려줍니다
         _remember(key, data)
         return data, used, 1
 
@@ -443,10 +466,24 @@ async def _build(line: str, voice: str, tone: str, engine: str,
 
 
 def _remember(key: str, data: bytes):
+    """메모리 캐시 — 개수와 바이트를 함께 제한합니다(512MB 인스턴스 보호)."""
+    global _MEM_BYTES
+    if not data or len(data) > _MEM_ITEM_MAX:
+        return
+    old = _MEM.pop(key, None)
+    if old:
+        _MEM_BYTES -= len(old)
     _MEM[key] = data
-    _MEM.move_to_end(key)
-    while len(_MEM) > _MEM_MAX:
-        _MEM.popitem(last=False)
+    _MEM_BYTES += len(data)
+    while _MEM and (len(_MEM) > _MEM_MAX or _MEM_BYTES > _MEM_BYTES_MAX):
+        _, v = _MEM.popitem(last=False)
+        _MEM_BYTES -= len(v)
+    while len(_LOCKS) > 400:              # 끝난 락은 정리(무한 증가 방지)
+        k = next(iter(_LOCKS))
+        if not _LOCKS[k].locked():
+            _LOCKS.pop(k, None)
+        else:
+            break
 
 
 def stats() -> dict:
@@ -462,7 +499,8 @@ def stats() -> dict:
             presets += len([f for f in os.listdir(pd) if f.endswith(".mp3")])
         except Exception:
             pass
-    return {"voices": len(VOICES), "memory": len(_MEM), "disk_files": len(files), "disk_bytes": size,
+    return {"voices": len(VOICES), "memory": len(_MEM), "memory_bytes": _MEM_BYTES,
+            "disk_files": len(files), "disk_bytes": size,
             "presets": presets, "preset_version": PRESET_VERSION,
             "engine": (os.environ.get("SH_TTS_ENGINE") or "auto"), "ffmpeg": bool(_ffmpeg()),
             "gemini_tts": bool((os.environ.get("GEMINI_API_KEY") or "").strip()),

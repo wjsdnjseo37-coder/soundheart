@@ -288,6 +288,32 @@ def test_tts_voices_lists_labels():
     assert body["presets"] >= 0
 
 
+def test_tts_guards(monkeypatch):
+    """배포 전 검수(P0) 반영분 — 19+ 표현·남용 한도·공용 캐시 금지·신고 본문 검증."""
+    fake = b"\xff\xf3\x64\xc4" + b"\x00" * 3000
+
+    async def _synth(text, voice="", tone="warm", rate="", pitch="", engine=""):
+        return fake, "preset", 1
+
+    monkeypatch.setattr(appmod.tts, "synth", _synth)
+    # 19+ 노골적 표현은 음성으로 읽어 주지 않음
+    assert client.get("/api/tts", params={"text": "야한 신음 소리를 내는 장면"}).status_code == 400
+    # 응답은 공용 캐시에 남기지 않고, 톤 헤더는 서버가 아는 값만
+    r = client.get("/api/tts", params={"text": "비가 오는 밤이에요", "tone": "bogus"})
+    assert r.status_code == 200
+    assert r.headers["cache-control"].startswith("private")
+    assert r.headers["x-tts-tone"] == "warm"
+    # 신고 본문이 객체가 아니면 400, 너무 큰 본문은 413
+    assert client.post("/api/tts/report", json=[1, 2, 3]).status_code == 400
+    big = {"path": "neural", "err": "x" * 5000}
+    assert client.post("/api/tts/report", json=big).status_code == 413
+    # IP당 분당 한도
+    monkeypatch.setattr(appmod, "_TTS_PER_MIN", 3)
+    appmod._TTS_HITS.clear()
+    codes = [client.get("/api/tts", params={"text": f"한도 시험 {i}"}).status_code for i in range(5)]
+    assert codes[:3] == [200, 200, 200] and codes[-1] == 429
+
+
 def test_tts_live_edge():
     """edge-tts 실제 호출(네트워크 없으면 건너뜀)."""
     import asyncio

@@ -457,31 +457,59 @@ TONE_HINT = {
 
 
 @app.get("/api/tts")
-async def api_tts(text: str, voice: str = "", tone: str = "warm", rate: str = "", pitch: str = "",
-                  engine: str = ""):
+async def api_tts(request: Request, text: str, voice: str = "", tone: str = "warm", rate: str = "",
+                  pitch: str = "", engine: str = ""):
     """낭독 MP3. 오디오툰·쇼츠·보이스톡이 모두 이 길로 소리를 받습니다.
 
     지문(*...*)은 읽지 않고, 한 줄을 통째로 자연스러운 속도·음높이로 읽습니다.
     대표작은 저장소에 미리 만든 음성(preset)을, 나머지는 서버 캐시를 돌려줍니다.
+    남용을 막기 위해 IP별 요청 한도와 19+ 표현 거름을 함께 둡니다.
     """
+    _tts_limit(request)
     sentence = tts.clean_text(text)
     if not sentence:
         raise HTTPException(400, "읽을 문장이 없어요")
+    if _blocked_text(sentence):
+        raise HTTPException(400, "노골적인 성적 표현은 읽어 드릴 수 없어요")
     data, used, nseg = await tts.synth(sentence, voice, tone, rate, pitch, engine)
     if not data:
-        raise HTTPException(503, "음성을 만들지 못했어요")
-    v, preset = tts.params(voice, tone)
+        raise HTTPException(503, "음성을 만들지 못했어요",
+                            headers={"Retry-After": "5"} if used == "busy" else None)
+    v, _preset = tts.params(voice, tone)
+    tone_id = tone if tone in tts.TONES else "warm"
     etag = '"%s"' % hashlib.sha1(data).hexdigest()[:24]
     headers = {
-        "Cache-Control": "public, max-age=604800, immutable",
+        # 응답이 사용자가 넣은 문장으로 만들어지므로 공용 캐시(CDN)에는 남기지 않습니다.
+        "Cache-Control": "private, max-age=604800",
         "ETag": etag,
         "X-TTS-Voice": v,
-        "X-TTS-Tone": (tone or "warm"),
+        "X-TTS-Tone": tone_id,
         "X-TTS-Engine": used,
         "X-TTS-Segments": str(nseg),
         "Access-Control-Expose-Headers": "X-TTS-Engine, X-TTS-Voice, X-TTS-Segments, X-TTS-Tone",
     }
     return Response(content=data, media_type="audio/mpeg", headers=headers)
+
+
+# 분당 요청 한도 — 캐시 조회는 싸지만 합성은 비싸서 IP 단위로 막습니다.
+_TTS_HITS: dict[str, list[float]] = {}
+_TTS_PER_MIN = 90
+
+
+def _tts_limit(request: Request):
+    now = time.time()
+    ip = (request.client.host if request.client else "") or "-"
+    hits = [t for t in _TTS_HITS.get(ip, []) if now - t < 60]
+    if len(hits) >= _TTS_PER_MIN:
+        _TTS_HITS[ip] = hits
+        raise HTTPException(429, "음성 요청이 너무 많아요. 잠시 뒤에 다시 시도해 주세요",
+                            headers={"Retry-After": "20"})
+    hits.append(now)
+    _TTS_HITS[ip] = hits
+    if len(_TTS_HITS) > 4000:
+        for k in list(_TTS_HITS)[:1000]:
+            if all(now - t >= 60 for t in _TTS_HITS.get(k, [])):
+                _TTS_HITS.pop(k, None)
 
 
 VOICE_LABELS = {k: v.get("label", k) for k, v in tts.VOICES.items()}
@@ -494,14 +522,21 @@ async def api_tts_report(request: Request):
     개인정보는 남기지 않고 횟수만 셉니다.
     """
     try:
-        body = await request.json()
+        raw = await request.body()
+        if len(raw) > 2000:
+            raise HTTPException(413, "too_large")
+        body = json.loads(raw.decode("utf-8")) if raw else {}
+    except HTTPException:
+        raise
     except Exception:
         body = {}
-    path = _clean((body or {}).get("path"), 20)
+    if not isinstance(body, dict):
+        raise HTTPException(400, "알 수 없는 요청이에요")
+    path = _clean(body.get("path"), 20)
     if path not in ("neural", "browser"):
         raise HTTPException(400, "알 수 없는 경로예요")
-    return {"ok": True, **tts.note_play(path, bool((body or {}).get("ok", True)),
-                                        _clean((body or {}).get("err"), 120))}
+    return {"ok": True, **tts.note_play(path, body.get("ok", True) is not False,
+                                        _clean(body.get("err"), 120))}
 
 
 @app.get("/api/tts/diag")
