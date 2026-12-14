@@ -101,7 +101,9 @@
 | DELETE | `/api/media/{id}` | 내가 올린 미디어 삭제 |
 | POST | `/api/works` | 크리에이터 스튜디오 작품 등록(`adult:true`는 인증 계정만) |
 | DELETE | `/api/works/{id}` | 내가 올린 작품 내리기(운영자용 `/api/admin/works/{id}` 는 `x-admin-token`) |
-| GET | `/api/tts` | 낭독 MP3(`text`, `voice`, `tone`) |
+| GET | `/api/tts` | 낭독 MP3(`text`, `voice`, `tone`, `rate`, `pitch`) — preset/캐시 우선 |
+| GET | `/api/tts/voices` | 고를 수 있는 AI 성우 3종·톤 7종·preset 수 |
+| POST | `/api/tts/report` | 화면이 실제로 울린 경로(neural/browser) 기록 — `/api/health` 의 `tts.play` |
 
 ## 정적 데모(GitHub Pages)
 
