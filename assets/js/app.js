@@ -1259,6 +1259,15 @@
         <button class="btn-pink" id="vpDone" type="button">이 목소리로 들을게요</button>
       </div>`);
     const pick = { voice: v, tone: t };
+    // 고른 목소리로 지금 줄을 미리 받아 두어, 적용할 때 침묵 없이 바로 이어지게 합니다.
+    const warmNow = () => {
+      try {
+        const cur = activePlayer && activePlayer.currentLine ? activePlayer.currentLine() : null;
+        if (cur && cur.idx >= 0 && cur.s[cur.idx]) {
+          A.neural.prefetch(cur.s[cur.idx].text, { voice: pick.voice, tone: pick.tone });
+        }
+      } catch (e) {}
+    };
     const paint = () => {
       $$('#vpVoices [data-voice]').forEach((b) => {
         const on = b.dataset.voice === pick.voice;
@@ -1269,11 +1278,11 @@
       $$('#vpTones [data-tone]').forEach((b) => b.classList.toggle('on', b.dataset.tone === pick.tone));
     };
     $$('#vpVoices [data-voice]').forEach((b) => b.addEventListener('click', () => {
-      pick.voice = b.dataset.voice; paint();
+      pick.voice = b.dataset.voice; paint(); warmNow();
       A.speak(sample, 1, { voice: pick.voice, tone: pick.tone });
     }));
     $$('#vpTones [data-tone]').forEach((b) => b.addEventListener('click', () => {
-      pick.tone = b.dataset.tone; paint();
+      pick.tone = b.dataset.tone; paint(); warmNow();
       A.speak(sample, 1, { voice: pick.voice, tone: pick.tone });
     }));
     $('#vpPreview').addEventListener('click', () => A.speak(sample, 1, { voice: pick.voice, tone: pick.tone }));
