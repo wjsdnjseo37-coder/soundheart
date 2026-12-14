@@ -249,6 +249,11 @@ CREATE TABLE IF NOT EXISTS sh_adult_verify (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sh_adult_user_idx ON sh_adult_verify (user_id, created_at);
+CREATE TABLE IF NOT EXISTS sh_adult_works (
+  work_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sh_adult_ticket (
   ticket TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -275,14 +280,6 @@ MIGRATIONS = [
     "ALTER TABLE sh_characters ADD COLUMN tone TEXT",
     "ALTER TABLE sh_characters ADD COLUMN quote TEXT",
     "ALTER TABLE sh_characters ADD COLUMN intro TEXT",
-    # 성인인증 — 생년월일(마스킹 저장)·인증 시각·방식·만료
-    "ALTER TABLE sh_users ADD COLUMN birth TEXT",
-    "ALTER TABLE sh_users ADD COLUMN adult_ok INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE sh_users ADD COLUMN adult_at TEXT",
-    "ALTER TABLE sh_users ADD COLUMN adult_method TEXT",
-    "ALTER TABLE sh_users ADD COLUMN adult_age INTEGER",
-    # 작품의 19+ 전용 표시
-    "ALTER TABLE sh_works ADD COLUMN adult INTEGER NOT NULL DEFAULT 0",
 ]
 
 
@@ -311,6 +308,7 @@ class Store:
             if "sslmode" not in self.url:
                 kw["sslmode"] = "require"
             conn = psycopg2.connect(self.url, **kw)
+            conn.autocommit = True   # SELECT 후에도 트랜잭션을 남기지 않음(스키마 변경 잠금 방지)
         else:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             conn = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
@@ -392,6 +390,12 @@ class Store:
         stmts = [s.strip() for s in SCHEMA.split(";") if s.strip()]
         for stmt in stmts:
             self.x(stmt)
+        if self.is_pg:
+            # 잠금이 걸린 ALTER 로 시작이 멈추지 않게 (다른 인스턴스가 테이블을 읽는 중일 수 있음)
+            try:
+                self.q("SET lock_timeout = '4000'")
+            except Exception:
+                pass
         for stmt in MIGRATIONS:
             try:
                 self.x(stmt)

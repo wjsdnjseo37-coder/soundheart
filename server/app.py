@@ -113,34 +113,46 @@ def _require_provider() -> bool:
     return (os.environ.get("SH_ADULT_REQUIRE_PROVIDER") or "").strip() == "1"
 
 
+def _latest_adult_rows(uid: str) -> tuple[dict | None, dict | None]:
+    """(마지막 상태 행, 마지막 성공 행) — 인증 상태는 sh_adult_verify 감사 로그가 원본입니다."""
+    s = store()
+    last = s.one("SELECT * FROM sh_adult_verify WHERE user_id=? AND result IN ('ok','revoked') "
+                 "ORDER BY created_at DESC LIMIT 1", [uid])
+    ok = s.one("SELECT * FROM sh_adult_verify WHERE user_id=? AND result='ok' "
+               "ORDER BY created_at DESC LIMIT 1", [uid])
+    return last, ok
+
+
 def _adult_state(user: dict | None) -> dict:
-    """사용자의 19+ 인증 상태. 인증일로부터 1년이 지나면 만료로 봅니다."""
+    """사용자의 19+ 인증 상태. 마지막 행이 'ok' 이고 1년 안이면 인증으로 봅니다."""
+    empty = {"verified": False, "age": None, "birth": "", "method": "",
+             "verifiedAt": "", "expiresAt": ""}
     if not user:
-        return {"verified": False, "age": None, "birth": "", "method": "",
-                "verifiedAt": "", "expiresAt": ""}
-    ok = bool(user.get("adult_ok"))
-    at = user.get("adult_at") or ""
-    valid, expires = False, ""
-    if ok and at:
-        try:
-            exp = datetime.fromisoformat(at) + timedelta(days=ADULT_VALID_DAYS)
-            expires = exp.date().isoformat()
-            valid = datetime.now(KST) <= exp
-        except Exception:
-            valid = False
-    birth = user.get("birth") or ""
-    # 나이는 인증 시점에 계산해 adult_age 로 보관합니다(생년월일 원본은 저장하지 않음).
+        return empty
+    last, ok = _latest_adult_rows(user["id"])
+    birth = (ok or {}).get("birth") or ""
+    age = (ok or {}).get("age")
     try:
-        age = int(user.get("adult_age")) if user.get("adult_age") is not None else None
+        age = int(age) if age is not None else None
     except Exception:
         age = None
-    if age is None and re.match(r"^\d{4}-\d{2}-\d{2}$", birth):
-        age = _age_of(birth)
-    if valid and _require_provider() and (user.get("adult_method") or "") != "provider":
+    if not last or last.get("result") != "ok":
+        return {"verified": False, "age": age, "birth": birth, "method": "",
+                "verifiedAt": "", "expiresAt": ""}
+    at = last.get("created_at") or ""
+    valid, expires = False, ""
+    try:
+        exp = datetime.fromisoformat(at) + timedelta(days=ADULT_VALID_DAYS)
+        expires = exp.date().isoformat()
+        valid = datetime.now(KST) <= exp
+    except Exception:
         valid = False
-    return {"verified": valid, "age": age, "birth": _mask_birth(birth) if birth and "**" not in birth else birth,
-            "method": (user.get("adult_method") or "") if valid else "",
-            "verifiedAt": (at or "")[:10] if valid else "", "expiresAt": expires if valid else ""}
+    method = (last.get("method") or "")
+    if valid and _require_provider() and method != "provider":
+        valid = False
+    return {"verified": valid, "age": age, "birth": birth,
+            "method": method if valid else "",
+            "verifiedAt": at[:10] if valid else "", "expiresAt": expires if valid else ""}
 
 
 _BANNED = ("섹스", "성관계", "야한", "노출 신", "자위", "음란", "포르노", "야동", "강간", "성폭행",
@@ -160,8 +172,7 @@ def _work_is_adult(work_id: str) -> bool:
     """서버 전용 19+ 카탈로그와 스튜디오 작품의 adult 플래그를 모두 봅니다."""
     if any(w["id"] == work_id for w in adult_media.WORKS):
         return True
-    row = store().one("SELECT adult FROM sh_works WHERE id=?", [work_id])
-    return bool(row and int(row.get("adult") or 0))
+    return bool(store().one("SELECT 1 AS a FROM sh_adult_works WHERE work_id=?", [work_id]))
 
 
 def user_of(sid: str | None) -> dict | None:
@@ -320,7 +331,7 @@ def me_payload(user: dict) -> dict:
         "SELECT r.*, u.name AS user_name FROM sh_reviews r JOIN sh_users u ON u.id=r.user_id "
         "ORDER BY r.created_at DESC LIMIT 300", [])
     adult_ids = {w["id"] for w in official_adult()}
-    adult_ids |= {r["id"] for r in s.q("SELECT id FROM sh_works WHERE COALESCE(adult,0)=1")}
+    adult_ids |= {r["work_id"] for r in s.q("SELECT work_id FROM sh_adult_works")}
     viewer_adult = _adult_ok(user)
     for r in rows:
         if r["work_id"] in adult_ids and not viewer_adult:
@@ -376,10 +387,12 @@ def _events(uid: str) -> list[dict]:
 def _user_works(uid: str, adult_ok: bool = False) -> list[dict]:
     """내가 올린 작품. 19+ 작품은 인증이 없으면 본문(body)을 비워서 돌려줍니다(관리용 메타만)."""
     s = store()
-    rows = s.q("SELECT * FROM sh_works WHERE user_id=? ORDER BY created_at DESC", [uid])
+    rows = s.q("SELECT w.*, CASE WHEN a.work_id IS NULL THEN 0 ELSE 1 END AS is_adult "
+               "FROM sh_works w LEFT JOIN sh_adult_works a ON a.work_id=w.id "
+               "WHERE w.user_id=? ORDER BY w.created_at DESC", [uid])
     out = []
     for r in rows:
-        adult = bool(int(r.get("adult") or 0))
+        adult = bool(int(r.get("is_adult") or 0))
         hide = adult and not adult_ok
         eps = s.q("SELECT n, title, body, minutes FROM sh_episodes WHERE work_id=? ORDER BY n", [r["id"]])
         out.append({
@@ -600,11 +613,8 @@ def api_adult_verify(body: dict, sh_sid: str | None = Cookie(default=None)):
         s.insert("sh_adult_verify", rec)
         raise HTTPException(403, f"만 {ADULT_AGE}세 미만은 19+ 전용 콘텐츠를 이용할 수 없습니다")
     s.insert("sh_adult_verify", rec)
-    # 생년월일 원본은 남기지 않습니다 — 가린 값과 인증 시점의 만 나이만 보관(고지와 일치).
-    s.x("UPDATE sh_users SET birth=?, adult_ok=1, adult_at=?, adult_method=?, adult_age=? WHERE id=?",
-        [_mask_birth(birth), datetime.now(KST).isoformat(timespec="seconds"), "birth", age, u["id"]])
-    row = s.one("SELECT * FROM sh_users WHERE id=?", [u["id"]])
-    return JSONResponse({"ok": True, "adult": _adult_state(row)},
+    # 생년월일 원본은 남기지 않습니다 — 감사 로그에 가린 값과 인증 시점의 만 나이만 남깁니다.
+    return JSONResponse({"ok": True, "adult": _adult_state(u)},
                         headers={"Cache-Control": "private, no-store"})
 
 
@@ -655,10 +665,7 @@ def api_adult_provider(body: dict, sh_sid: str | None = Cookie(default=None)):
                                  "created_at": now_iso()})
     if age < ADULT_AGE:
         raise HTTPException(403, f"만 {ADULT_AGE}세 미만은 19+ 전용 콘텐츠를 이용할 수 없습니다")
-    s.x("UPDATE sh_users SET birth=?, adult_ok=1, adult_at=?, adult_method=?, adult_age=? WHERE id=?",
-        [_mask_birth(birth), datetime.now(KST).isoformat(timespec="seconds"), "provider", age, u["id"]])
-    row = s.one("SELECT * FROM sh_users WHERE id=?", [u["id"]])
-    return JSONResponse({"ok": True, "adult": _adult_state(row)},
+    return JSONResponse({"ok": True, "adult": _adult_state(u)},
                         headers={"Cache-Control": "private, no-store"})
 
 
@@ -667,7 +674,6 @@ def api_adult_revoke(sh_sid: str | None = Cookie(default=None)):
     """19+ 인증을 해제합니다(계정 전체 — 다음에 보려면 다시 인증)."""
     u = require_user(sh_sid)
     s = store()
-    s.x("UPDATE sh_users SET adult_ok=0, adult_at=NULL, adult_method=NULL WHERE id=?", [u["id"]])
     s.x("UPDATE sh_adult_ticket SET used=1 WHERE user_id=? AND used=0", [u["id"]])
     s.insert("sh_adult_verify", {"id": new_id(), "user_id": u["id"], "birth": "", "age": None,
                                  "method": "revoke", "result": "revoked", "provider": "",
@@ -1144,8 +1150,9 @@ def api_create_work(body: dict, sh_sid: str | None = Cookie(default=None)):
                           "summary": _clean(body.get("desc"), 300),
                           "cover": _clean(body.get("cover"), 40) or "after-spring-rain",
                           "author": _clean(body.get("author"), 20) or u["name"],
-                          "adult": 1 if adult else 0,
                           "created_at": now_iso()})
+    if adult:
+        s.insert("sh_adult_works", {"work_id": wid, "user_id": u["id"], "created_at": now_iso()})
     for i, ep in enumerate(episodes[:20], start=1):
         t = _clean(ep.get("title"), 40)
         if not t:
@@ -1166,6 +1173,7 @@ def api_delete_work(work_id: str, sh_sid: str | None = Cookie(default=None)):
     if not w:
         raise HTTPException(404, "내가 올린 작품이 아니에요")
     s.x("DELETE FROM sh_episodes WHERE work_id=?", [work_id])
+    s.x("DELETE FROM sh_adult_works WHERE work_id=?", [work_id])
     s.x("DELETE FROM sh_works WHERE id=?", [work_id])
     return {"ok": True}
 
@@ -1181,6 +1189,7 @@ def api_admin_delete_work(work_id: str, request: Request):
     if not s.one("SELECT id FROM sh_works WHERE id=?", [work_id]):
         raise HTTPException(404, "없는 작품이에요")
     s.x("DELETE FROM sh_episodes WHERE work_id=?", [work_id])
+    s.x("DELETE FROM sh_adult_works WHERE work_id=?", [work_id])
     s.x("DELETE FROM sh_works WHERE id=?", [work_id])
     return {"ok": True}
 
@@ -1190,15 +1199,17 @@ def api_works_list(sh_sid: str | None = Cookie(default=None)):
     """스튜디오 작품 목록. 19+ 작품은 성인인증을 마친 세션에만 내려줍니다."""
     adult_ok = _adult_ok(user_of(sh_sid))
     s = store()
-    where = "" if adult_ok else "WHERE COALESCE(w.adult,0)=0 "
-    rows = s.q("SELECT w.*, u.name AS user_name FROM sh_works w JOIN sh_users u ON u.id=w.user_id "
+    where = "" if adult_ok else "WHERE a.work_id IS NULL "
+    rows = s.q("SELECT w.*, u.name AS user_name, CASE WHEN a.work_id IS NULL THEN 0 ELSE 1 END AS is_adult "
+               "FROM sh_works w JOIN sh_users u ON u.id=w.user_id "
+               "LEFT JOIN sh_adult_works a ON a.work_id=w.id "
                + where + "ORDER BY w.created_at DESC LIMIT 60")
     out = []
     for r in rows:
         eps = s.q("SELECT n, title, body, minutes FROM sh_episodes WHERE work_id=? ORDER BY n", [r["id"]])
         out.append({"id": r["id"], "title": r["title"], "genre": r["genre"] or "asmr",
                     "desc": r["summary"] or "", "cover": r["cover"], "author": r["user_name"],
-                    "adult": bool(int(r.get("adult") or 0)),
+                    "adult": bool(int(r.get("is_adult") or 0)),
                     "createdAt": _ts(r["created_at"]),
                     "episodes": [{"n": e["n"], "title": e["title"], "body": e["body"] or "",
                                   "minutes": int(e["minutes"] or 10)} for e in eps]})
