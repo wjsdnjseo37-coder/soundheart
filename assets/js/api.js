@@ -148,13 +148,14 @@ window.SH_API = (() => {
     return call('/api/adult/verify', { method: 'POST', body: { birth, agree: !!agree, terms: !!agree } });
   }
   async function adultRevoke() { if (!online()) return null; return call('/api/adult/revoke', { method: 'POST' }); }
+  async function uploadMedia(workId, payload) { await ensure(); return call('/api/works/' + encodeURIComponent(workId) + '/media', { method: 'POST', body: payload }); }
   async function adultWorks() { if (!online()) return null; try { return await call('/api/adult/works'); } catch (e) { return null; } }
 
   return {
     boot, ensure, refresh, save, flush, login, register, demo, logout,
     attendance, redeemCoupon, claimGift, joinEvent, spend, chatSend, chatLive, chatRanking, newSession,
     addReview, delReview, addComment, likeComment, publishWork, listWorks,
-    adultStatus, adultVerify, adultRevoke, adultWorks,
+    adultStatus, adultVerify, adultRevoke, adultWorks, uploadMedia,
     get mode() { return state.mode; },
     get user() { return state.user; },
     online, loggedIn,

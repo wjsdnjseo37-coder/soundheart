@@ -16,6 +16,18 @@
   };
   const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
+  // 업로드된 미디어(표지 이미지·회차 음원)를 작품 객체에 붙입니다.
+  function applyMedia(w) {
+    if (!w) return w;
+    const media = w.media || [];
+    const img = media.filter((m) => m.kind === 'image').pop();
+    if (img) w.coverUrl = img.url || ('/api/media/' + img.id);
+    const aud = {};
+    media.filter((m) => m.kind === 'audio').forEach((m) => { aud[m.ep || 1] = m.url || ('/api/media/' + m.id); });
+    if (Object.keys(aud).length) w.audioByEp = aud;
+    return w;
+  }
+
   // ---------------- 19+ 성인인증 상태 ----------------
   // 서버(쿠키 세션 + sh_users.adult_ok)가 진짜 상태이고, 이 값은 그 사본입니다.
   const ADULT_EMPTY = { verified: false, age: null, birth: '', method: '', verifiedAt: '', expiresAt: '' };
@@ -42,7 +54,7 @@
     if (!adultOn()) { D.setAdultWorks([]); return []; }
     let list = null;
     if (window.SH_API && SH_API.online()) list = await SH_API.adultWorks();
-    if (list && list.ok && Array.isArray(list.works)) D.setAdultWorks(list.works);
+    if (list && list.ok && Array.isArray(list.works)) D.setAdultWorks(list.works.map((w) => applyMedia(Object.assign({}, w))));
     return D.adultWorks();
   }
   function adultTeaserHTML(t) {
@@ -193,8 +205,10 @@
       if (!w || !w.episodes || !w.episodes.length) return;
       if (D.byId(w.id)) return;
       const dur = String(w.episodes[0].minutes || 8) === '0' ? 480 : (w.episodes[0].minutes || 8) * 60;
+      applyMedia(w);
       const work = {
         id: w.id, title: w.title, genre: w.genre || 'asmr', type: '음성', creator: 'studio',
+        media: w.media || [], coverUrl: w.coverUrl || '', audioByEp: w.audioByEp || null,
         cover: w.cover || 'after-spring-rain', scene: 'room',
         desc: w.desc || '크리에이터 스튜디오에서 등록한 작품입니다.',
         tags: w.adult ? ['창작', '스튜디오', '19+'] : ['창작', '스튜디오'], views: 0, likes: 0, dur: dur, price: 0,
@@ -355,7 +369,7 @@
     const href = locked ? '#/adult' : `#/play/${w.id}`;
     return `<a class="hp-card${D.isAdult(w) ? ' is-adult' : ''}${locked ? ' is-locked' : ''}" href="${href}">
       <div class="hp-thumb">
-        <img src="${COVER(w)}${ASSET_V}" alt="${esc(w.title)} 표지" loading="lazy">
+        <img src="${w.coverUrl || (COVER(w) + ASSET_V)}" alt="${esc(w.title)} 표지" loading="lazy">
         ${D.isAdult(w) ? '<span class="badge adult">19+</span>' : ''}
         ${locked ? `<span class="adult-lock">${icon('lock', 18)}<em>성인인증 후 열람</em></span>` : ''}
         ${badge(w)}
@@ -1229,8 +1243,21 @@
       </div>
       <div class="play-grid">
         <div>
-          <div class="stage" id="stage">
-            <img class="stage-bg" src="assets/v2/covers/${w.cover}.jpg${ASSET_V}" alt="">
+          ${(w.audioByEp && w.audioByEp[ep.n]) ? `<div class="stage file-stage" id="stage">
+            <img class="stage-bg" src="${w.coverUrl || (COVER(w) + ASSET_V)}" alt="">
+            <div class="stage-shade"></div>
+            <div class="stage-top">
+              <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)} · ${ep.n}화</span>
+              <span class="scene-chip">크리에이터 음원</span>
+            </div>
+            <div class="file-audio">
+              <div class="fa-kicker">업로드된 음원으로 재생됩니다</div>
+              <div class="fa-title">${esc(ep.title)}</div>
+              <audio id="fileAudio" controls preload="metadata" src="${w.audioByEp[ep.n]}"></audio>
+              <div class="fa-note">업로드된 음원 · ${esc(w.authorName || '크리에이터')}</div>
+            </div>
+          </div>` : `<div class="stage" id="stage">
+            <img class="stage-bg" src="${w.coverUrl || (COVER(w) + ASSET_V)}" alt="">
             <div class="stage-shade"></div>
             <div class="stage-top">
               <span class="scene-chip"><span class="pulse"></span>${esc(w.sceneLabel)} · ${ep.n}화</span>
@@ -1252,7 +1279,7 @@
               </div>
               <button class="pc-vol" id="pcMute" aria-label="음소거">${icon('volume', 18)}</button>
             </div>
-          </div>
+          </div>`}
 
           <div class="play-info">
             <h1>${esc(w.title)}</h1>
@@ -1529,8 +1556,12 @@
   }
 
   function initPlay(work, epIdx) {
-    const p = new Player(work, epIdx);
-    activePlayer = p;
+    // 업로드된 음원이 있는 회차는 브라우저 기본 플레이어(<audio>)로 재생합니다.
+    const fileMode = !!(work.audioByEp && work.audioByEp[(work.episodes[epIdx] || {}).n]);
+    if (!fileMode) {
+      const p = new Player(work, epIdx);
+      activePlayer = p;
+    }
 
     $('#likeBtn').addEventListener('click', () => {
       const on = state.likes.includes(work.id);
@@ -1836,6 +1867,11 @@
             <div class="field"><label for="stGenre">장르</label><select id="stGenre">${D.GENRES.filter((g) => g.id !== 'all').map((g) => `<option value="${g.id}">${g.name}</option>`).join('')}</select></div>
             <div class="field"><label for="stCover">표지</label><select id="stCover">${covers.map((c) => `<option value="${c[0]}">${c[1]}</option>`).join('')}</select></div>
           </div>
+          <div class="st-row">
+            <div class="field"><label for="stCoverFile">표지 이미지 올리기 (선택)</label><input id="stCoverFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></div>
+            <div class="field"><label for="stAudioFile">1화 음원 올리기 (선택)</label><input id="stAudioFile" type="file" accept="audio/mpeg,audio/mp4,audio/wav,audio/ogg"></div>
+          </div>
+          <p class="st-note" style="margin:-4px 0 12px">이미지·음원은 각 5MB 이하. 음원을 올리면 1화는 업로드한 음원으로 재생됩니다.</p>
           <label class="st-adult ${on ? '' : 'locked'}">
             <input type="checkbox" id="stAdult" ${on ? '' : 'disabled'}>
             <span class="sa19">19+</span>
@@ -1854,7 +1890,7 @@
           <h3>내가 올린 작품 <span class="num">${mine.length}</span></h3>
           ${mine.length ? mine.map((w) => `<div class="st-item">
             <a href="${w.adult && !on ? '#/adult' : '#/play/' + w.id}" style="display:flex;align-items:center;gap:11px;flex:1;min-width:0">
-              <img src="assets/v2/covers/${w.cover || 'after-spring-rain'}.jpg${ASSET_V}" alt="">
+              <img src="${w.coverUrl || (ASSET_V ? 'assets/v2/covers/' + (w.cover || 'after-spring-rain') + '.jpg' + ASSET_V : '')}" alt="">
               <span><b>${esc(w.title)}${w.adult ? ' <span class="mini19">19+</span>' : ''}</b><em>${w.episodes ? w.episodes.length : 0}회차 · ${esc((D.genreById(w.genre) || { name: '장르' }).name)}</em></span>
             </a>
             <button class="st-del" data-delwork="${w.id}" aria-label="작품 내리기">내리기</button>
@@ -2129,6 +2165,7 @@
     if (window.SH_CHAT) window.SH_CHAT.destroy();
     if (activePlayer) { activePlayer.destroy(); activePlayer = null; }
     if (smState && route !== 'shorts') closeShorts();
+    const fa = document.querySelector('#fileAudio'); if (fa) fa.pause();
     A.engine.stop(.2); A.cancelSpeech();
     closeDrawer();
 
@@ -2295,6 +2332,29 @@
             title, desc: ($('#stDesc').value || '').trim(), genre: $('#stGenre').value,
             cover: $('#stCover').value, episodes, adult: adultFlag,
           });
+          // 표지 이미지·1화 음원 업로드(선택)
+          const files = [
+            ['image', 1, ($('#stCoverFile') || {}).files, '표지 이미지'],
+            ['audio', 1, ($('#stAudioFile') || {}).files, '음원'],
+          ];
+          const uploaded = [];
+          for (const [kind, epNo, list, label] of files) {
+            const f = list && list[0];
+            if (!f) continue;
+            if (f.size > 5 * 1024 * 1024) { toast(`${label}은 5MB 이하만 올릴 수 있어요`); continue; }
+            try {
+              const b64 = await new Promise((resolve, reject) => {
+                const fr = new FileReader();
+                fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+                fr.onerror = reject;
+                fr.readAsDataURL(f);
+              });
+              const up = await SH_API.uploadMedia(r.work.id, { kind, ep: epNo, name: f.name, mime: f.type, data: b64 });
+              if (up && up.media) uploaded.push(up.media);
+            } catch (e) { toast(`${label}을 올리지 못했어요`); }
+          }
+          if (uploaded.length) r.work.media = uploaded;
+          applyMedia(r.work);
           state.artistWorks = [r.work, ...(state.artistWorks || [])];
           mergeUserWorks([r.work]);
           toast(adultFlag ? '19+ 작품을 올렸어요. 19+ 전용관에서 만나 보세요' : '작품을 올렸어요. 신작 목록에서 만나 보세요');

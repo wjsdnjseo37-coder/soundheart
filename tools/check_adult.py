@@ -172,6 +172,27 @@ def main():
             page.wait_for_timeout(700)
             shot(page, "08-studio")
             out["checks"]["studio_toggle_enabled"] = page.is_enabled("#stAdult")
+            # 표지 이미지·1화 음원 업로드(선택)
+            fx = os.path.join(args.shots, "_fixtures")
+            os.makedirs(fx, exist_ok=True)
+            png = os.path.join(fx, "cover.png")
+            if not os.path.exists(png):
+                import base64
+                open(png, "wb").write(base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+            mp3 = os.path.join(fx, "voice.mp3")
+            if not os.path.exists(mp3):
+                try:
+                    import imageio_ffmpeg
+                    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "lavfi", "-i",
+                                    "sine=frequency=440:duration=1", "-q:a", "9", mp3],
+                                   check=True, capture_output=True, timeout=60)
+                except Exception:
+                    pass
+            if os.path.exists(png):
+                page.set_input_files("#stCoverFile", png)
+            if os.path.exists(mp3):
+                page.set_input_files("#stAudioFile", mp3)
             page.fill("#stTitle", "시험작 · 자정의 대화")
             page.fill("#stDesc", "19+ 전용 등록 시험용 작품입니다.")
             page.select_option("#stGenre", "noir")
@@ -184,6 +205,14 @@ def main():
             me2 = page.evaluate("fetch('/api/me').then(r=>r.json())")
             adult_works = [w for w in (me2.get("artistWorks") or []) if w.get("adult")]
             out["checks"]["studio_adult_work"] = adult_works[0]["title"] if adult_works else None
+            out["checks"]["uploaded_media"] = len(adult_works[0].get("media") or []) if adult_works else 0
+            if adult_works and adult_works[0].get("media"):
+                page.goto(base + "/#/play/" + adult_works[0]["id"], wait_until="networkidle")
+                page.wait_for_timeout(1200)
+                out["checks"]["file_player"] = page.locator("#fileAudio").count()
+                out["checks"]["file_audio_src"] = page.evaluate("(document.querySelector('#fileAudio')||{}).src || ''")
+                page.wait_for_timeout(600)
+                shot(page, "09b-file-player")
 
             # 시험용 19+ 작품 정리(라이브 DB 에 남기지 않음)
             if adult_works:

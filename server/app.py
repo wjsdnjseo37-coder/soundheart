@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -44,7 +46,7 @@ async def _same_origin(request: Request, call_next):
             if origin.split("://")[-1].rstrip("/") != host:
                 return JSONResponse({"ok": False, "error": "cross_site_blocked"}, status_code=403)
     return await call_next(request)
-BUILD = "2026-12-15-adult-dark-2"
+BUILD = "2026-12-15-adult-dark-3"
 
 
 # ---------------------------------------------------------------- helpers
@@ -395,8 +397,11 @@ def _user_works(uid: str, adult_ok: bool = False) -> list[dict]:
         adult = bool(int(r.get("is_adult") or 0))
         hide = adult and not adult_ok
         eps = s.q("SELECT n, title, body, minutes FROM sh_episodes WHERE work_id=? ORDER BY n", [r["id"]])
+        media = s.q("SELECT id, kind, ep_no, name, mime, size FROM sh_media WHERE work_id=? ORDER BY ep_no, kind", [r["id"]])
         out.append({
             "id": r["id"], "title": r["title"], "genre": r["genre"] or "asmr",
+            "media": [{"id": m["id"], "kind": m["kind"], "ep": int(m["ep_no"] or 1), "name": m["name"] or "",
+                       "mime": m["mime"] or "", "size": int(m["size"] or 0), "url": f"/api/media/{m['id']}"} for m in media],
             "desc": "" if hide else (r["summary"] or ""),
             "cover": r["cover"] or "after-spring-rain", "author": r["author"] or "",
             "adult": adult, "locked": hide,
@@ -1174,6 +1179,7 @@ def api_delete_work(work_id: str, sh_sid: str | None = Cookie(default=None)):
         raise HTTPException(404, "내가 올린 작품이 아니에요")
     s.x("DELETE FROM sh_episodes WHERE work_id=?", [work_id])
     s.x("DELETE FROM sh_adult_works WHERE work_id=?", [work_id])
+    s.x("DELETE FROM sh_media WHERE work_id=?", [work_id])
     s.x("DELETE FROM sh_works WHERE id=?", [work_id])
     return {"ok": True}
 
@@ -1190,6 +1196,7 @@ def api_admin_delete_work(work_id: str, request: Request):
         raise HTTPException(404, "없는 작품이에요")
     s.x("DELETE FROM sh_episodes WHERE work_id=?", [work_id])
     s.x("DELETE FROM sh_adult_works WHERE work_id=?", [work_id])
+    s.x("DELETE FROM sh_media WHERE work_id=?", [work_id])
     s.x("DELETE FROM sh_works WHERE id=?", [work_id])
     return {"ok": True}
 
@@ -1207,13 +1214,103 @@ def api_works_list(sh_sid: str | None = Cookie(default=None)):
     out = []
     for r in rows:
         eps = s.q("SELECT n, title, body, minutes FROM sh_episodes WHERE work_id=? ORDER BY n", [r["id"]])
+        media = s.q("SELECT id, kind, ep_no, name, mime, size FROM sh_media WHERE work_id=? ORDER BY ep_no, kind", [r["id"]])
         out.append({"id": r["id"], "title": r["title"], "genre": r["genre"] or "asmr",
+                    "media": [{"id": m["id"], "kind": m["kind"], "ep": int(m["ep_no"] or 1), "name": m["name"] or "",
+                               "mime": m["mime"] or "", "size": int(m["size"] or 0), "url": f"/api/media/{m['id']}"} for m in media],
                     "desc": r["summary"] or "", "cover": r["cover"], "author": r["user_name"],
                     "adult": bool(int(r.get("is_adult") or 0)),
                     "createdAt": _ts(r["created_at"]),
                     "episodes": [{"n": e["n"], "title": e["title"], "body": e["body"] or "",
                                   "minutes": int(e["minutes"] or 10)} for e in eps]})
     return {"ok": True, "works": out}
+
+
+
+
+# ---------------------------------------------------------------- 작품 미디어(음원·이미지)
+MEDIA_MAX = 5 * 1024 * 1024          # 5MB
+MEDIA_IMAGE = ("image/jpeg", "image/png", "image/webp", "image/gif")
+MEDIA_AUDIO = ("audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/x-wav", "audio/ogg")
+
+
+@app.post("/api/works/{work_id}/media")
+def api_add_media(work_id: str, body: dict, sh_sid: str | None = Cookie(default=None)):
+    """크리에이터·관리자가 작품의 표지 이미지와 회차 음원을 직접 등록합니다.
+
+    - 내가 올린 작품만(또는 `x-admin-token` 운영자). 19+ 작품은 성인인증 계정만.
+    - 파일은 base64 로 받아 DB(sh_media)에 보관하고 `GET /api/media/{id}` 로 내려줍니다.
+    - 5MB 이하, 이미지(jpeg/png/webp/gif)와 음원(mp3/m4a/aac/wav/ogg)만.
+    """
+    u = require_user(sh_sid)
+    s = store()
+    w = s.one("SELECT * FROM sh_works WHERE id=?", [work_id])
+    if not w:
+        raise HTTPException(404, "없는 작품이에요")
+    if w["user_id"] != u["id"]:
+        raise HTTPException(403, "내가 올린 작품만 등록할 수 있어요")
+    if _work_is_adult(work_id) and not _adult_ok(u):
+        raise HTTPException(403, "19+ 작품의 미디어는 성인인증 후 등록할 수 있습니다")
+    kind = _clean(body.get("kind"), 10)
+    if kind not in ("image", "audio"):
+        raise HTTPException(400, "kind 는 image 또는 audio 입니다")
+    try:
+        ep_no = max(1, min(50, int(body.get("ep") or 1)))
+    except Exception:
+        ep_no = 1
+    mime = _clean(body.get("mime"), 40).lower()
+    allowed = MEDIA_IMAGE if kind == "image" else MEDIA_AUDIO
+    if mime not in allowed:
+        raise HTTPException(400, f"지원하지 않는 형식입니다 ({kind})")
+    raw = str(body.get("data") or "")
+    if raw.startswith("data:"):
+        raw = raw.split(",", 1)[-1]
+    try:
+        blob = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, "파일 데이터를 읽을 수 없습니다")
+    if not blob:
+        raise HTTPException(400, "빈 파일입니다")
+    if len(blob) > MEDIA_MAX:
+        raise HTTPException(413, "파일은 5MB 이하만 올릴 수 있습니다")
+    mid = "m" + new_id()
+    s.insert("sh_media", {"id": mid, "work_id": work_id, "user_id": u["id"], "kind": kind,
+                          "ep_no": ep_no, "name": _clean(body.get("name"), 80) or f"{kind}-{ep_no}",
+                          "mime": mime, "size": len(blob), "data": base64.b64encode(blob).decode(),
+                          "created_at": now_iso()})
+    return {"ok": True, "media": {"id": mid, "kind": kind, "ep": ep_no, "name": _clean(body.get("name"), 80),
+                                  "mime": mime, "size": len(blob), "url": f"/api/media/{mid}"}}
+
+
+@app.get("/api/media/{media_id}")
+def api_media(media_id: str, sh_sid: str | None = Cookie(default=None)):
+    """미디어 파일. 19+ 작품의 미디어는 성인인증 세션에만 내려줍니다."""
+    row = store().one("SELECT * FROM sh_media WHERE id=?", [media_id])
+    if not row:
+        raise HTTPException(404, "없는 파일이에요")
+    if _work_is_adult(row["work_id"]) and not _adult_ok(user_of(sh_sid)):
+        raise HTTPException(403, "19+ 전용 미디어입니다. 성인인증 후 이용해 주세요")
+    try:
+        blob = base64.b64decode(row["data"] or "")
+    except Exception:
+        raise HTTPException(500, "파일을 읽을 수 없어요")
+    headers = {"Cache-Control": "private, no-store"} if _work_is_adult(row["work_id"]) else {"Cache-Control": "public, max-age=3600"}
+    if row["kind"] == "image":
+        headers["Content-Disposition"] = "inline"
+    return Response(content=blob, media_type=row["mime"] or "application/octet-stream", headers=headers)
+
+
+@app.delete("/api/media/{media_id}")
+def api_del_media(media_id: str, sh_sid: str | None = Cookie(default=None)):
+    u = require_user(sh_sid)
+    s = store()
+    row = s.one("SELECT * FROM sh_media WHERE id=?", [media_id])
+    if not row:
+        raise HTTPException(404, "없는 파일이에요")
+    if row["user_id"] != u["id"]:
+        raise HTTPException(403, "내가 올린 파일만 지울 수 있어요")
+    s.x("DELETE FROM sh_media WHERE id=?", [media_id])
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- static files

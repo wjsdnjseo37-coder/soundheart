@@ -445,3 +445,54 @@ def test_csrf_cross_site_post_blocked():
     # 같은 출처는 통과
     r2 = c.post("/api/adult/revoke", headers={"Origin": "http://testserver"})
     assert r2.status_code == 200
+
+
+def _png_b64() -> str:
+    import base64
+    # 1x1 투명 PNG
+    return base64.b64encode(bytes.fromhex(
+        "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+        "0000000d4944415478da63fcffff3f0300050001a5f645400000000049454e44ae426082")).decode()
+
+
+def test_media_upload_and_gate():
+    import base64
+    c, _ = demo()
+    r = c.post("/api/works", json={"title": "미디어 시험작", "desc": "업로드 시험",
+                                   "episodes": [{"title": "1화", "body": "본문"}]})
+    wid = r.json()["work"]["id"]
+    # 형식 오류·과대 파일 거부
+    assert c.post(f"/api/works/{wid}/media", json={"kind": "image", "mime": "text/plain", "data": "aGk="}).status_code == 400
+    big = base64.b64encode(b"0" * (5 * 1024 * 1024 + 10)).decode()
+    assert c.post(f"/api/works/{wid}/media", json={"kind": "image", "mime": "image/png", "data": big}).status_code == 413
+    # 이미지 등록 → 공개 작품이므로 익명도 열람 가능
+    up = c.post(f"/api/works/{wid}/media", json={"kind": "image", "mime": "image/png", "data": _png_b64(), "name": "cover.png"})
+    assert up.status_code == 200, up.text
+    mid = up.json()["media"]["id"]
+    assert TestClient(appmod.app).get(f"/api/media/{mid}").status_code == 200
+    # 같은 작품에 음원 등록
+    aud = c.post(f"/api/works/{wid}/media", json={"kind": "audio", "mime": "audio/mpeg", "ep": 1,
+                                                  "data": base64.b64encode(b"ID3" + b"0" * 100).decode()})
+    assert aud.status_code == 200
+    works = c.get("/api/works").json()["works"]
+    mine = [w for w in works if w["id"] == wid][0]
+    assert len(mine["media"]) == 2
+    assert c.delete(f"/api/media/{mid}").status_code == 200
+
+
+def test_adult_media_gated():
+    import base64
+    c, _ = demo()
+    c.post("/api/adult/verify", json={"birth": _birth(30), "agree": True, "terms": True})
+    r = c.post("/api/works", json={"title": "19+ 미디어 시험", "adult": True,
+                                   "episodes": [{"title": "1화", "body": "본문"}]})
+    wid = r.json()["work"]["id"]
+    up = c.post(f"/api/works/{wid}/media", json={"kind": "image", "mime": "image/png", "data": _png_b64()})
+    assert up.status_code == 200, up.text
+    mid = up.json()["media"]["id"]
+    anon = TestClient(appmod.app)
+    assert anon.get(f"/api/media/{mid}").status_code == 403
+    assert c.get(f"/api/media/{mid}").status_code == 200
+    # 인증 없는 다른 계정은 업로드도 불가
+    other, _ = demo()
+    assert other.post(f"/api/works/{wid}/media", json={"kind": "image", "mime": "image/png", "data": _png_b64()}).status_code == 403

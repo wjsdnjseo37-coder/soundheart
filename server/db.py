@@ -254,6 +254,19 @@ CREATE TABLE IF NOT EXISTS sh_adult_works (
   user_id TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sh_media (
+  id TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ep_no INTEGER NOT NULL DEFAULT 1,
+  name TEXT,
+  mime TEXT,
+  size INTEGER NOT NULL DEFAULT 0,
+  data TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sh_media_work_idx ON sh_media (work_id, kind, ep_no);
 CREATE TABLE IF NOT EXISTS sh_adult_ticket (
   ticket TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

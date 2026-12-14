@@ -25,9 +25,9 @@
 
 ## 시험
 
-    python3 -m pytest tests -q                 # API 32건(SQLite 임시 DB, 성인인증 11건 포함)
+    python3 -m pytest tests -q                 # API 36건(SQLite 임시 DB, 성인인증·미디어 포함)
     python3 tools/check_mobile.py             # 390px 실제 브라우저: 로그인→출석→쿠폰→재생→AI대화→캐릭터→새로고침 유지
-    python3 tools/check_adult.py              # 390px 19+ 게이트: 잠금→미성년 거절→인증→전용관→스튜디오 19+ 등록→해제
+    python3 tools/check_adult.py              # 390px 19+ 게이트: 잠금→미성년 거절→인증→전용관→스튜디오 19+ 등록(이미지·음원 업로드)→재생→해제
     python3 tools/check_mobile.py --base https://soundheart.onrender.com   # 라이브 검사
 
 ## AI 채팅 기능
@@ -52,6 +52,10 @@
   `/api/works` 목록·리뷰·해금(`/api/spend`)·`/api/me` 리뷰 묶음도 미인증 세션에서는 19+ 를 제외합니다.
 - **크리에이터 스튜디오**: `19+ 전용 작품으로 등록` 스위치(성인인증 계정만). `POST /api/works` 는 `adult:true` 를
   인증 계정에만 허용하고, 노골적 표현이 들어간 제목·본문은 400으로 막습니다.
+- **음원·이미지 직접 등록**: 스튜디오에서 표지 이미지와 회차 음원 파일을 올릴 수 있습니다(`POST /api/works/{id}/media`,
+  base64 → DB `sh_media`, 5MB 이하, 이미지 jpeg/png/webp/gif·음원 mp3/m4a/aac/wav/ogg). 내려받기는 `GET /api/media/{id}` 이고,
+  19+ 작품의 미디어는 성인인증 세션에만 전송됩니다(`Cache-Control: private, no-store`). 음원이 있는 회차는 재생 화면에서
+  브라우저 기본 플레이어로 재생되고, 없으면 기존 TTS 낭독으로 재생됩니다.
 - **인증 해제**: `POST /api/adult/revoke` (계정 전체). 해제 즉시 19+ 목록·재생이 다시 잠깁니다.
 - 콘텐츠 원칙: 19+ 작품도 **노골적인 성적 묘사 없이** 성숙한 로맨스·느와르·스릴러의 분위기와 서사만 다룹니다.
 
@@ -85,6 +89,9 @@
 | POST | `/api/adult/provider` | 본인인증사 서명 결과 수신(HMAC-SHA256, ticket 1회) |
 | POST | `/api/adult/revoke` | 성인인증 해제(계정 전체) |
 | GET | `/api/adult/works` | 19+ 작품 목록(인증 세션 전용, 미인증은 teaser만) |
+| POST | `/api/works/{id}/media` | 표지 이미지·회차 음원 등록(base64, 5MB) |
+| GET | `/api/media/{id}` | 미디어 파일(19+ 는 인증 세션만) |
+| DELETE | `/api/media/{id}` | 내가 올린 미디어 삭제 |
 | POST | `/api/works` | 크리에이터 스튜디오 작품 등록(`adult:true`는 인증 계정만) |
 | DELETE | `/api/works/{id}` | 내가 올린 작품 내리기(운영자용 `/api/admin/works/{id}` 는 `x-admin-token`) |
 | GET | `/api/tts` | 낭독 MP3(`text`, `voice`, `tone`) |
