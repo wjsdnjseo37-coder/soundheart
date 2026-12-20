@@ -574,3 +574,38 @@ def test_adult_media_gated():
     # 인증 없는 다른 계정은 업로드도 불가
     other, _ = demo()
     assert other.post(f"/api/works/{wid}/media", json={"kind": "image", "mime": "image/png", "data": _png_b64()}).status_code == 403
+
+
+# ---------------------------------------------------------------- 시도 제한(2026-12-20 보안 점검)
+class _FakeReq:
+    def __init__(self, headers=None):
+        self.headers = headers or {}
+        self.client = None
+
+
+def test_client_ip_uses_last_forwarded_value():
+    assert appmod.client_ip(_FakeReq({"x-forwarded-for": "1.2.3.4, 203.0.113.9"})) == "203.0.113.9"
+    assert appmod.client_ip(_FakeReq({"x-real-ip": "198.51.100.2"})) == "198.51.100.2"
+
+
+def test_demo_creation_is_rate_limited():
+    c = TestClient(appmod.app)
+    for _ in range(10):
+        assert c.post("/api/auth/demo", json={}).status_code == 200
+    assert c.post("/api/auth/demo", json={}).status_code == 429
+
+
+def test_guest_creation_is_rate_limited():
+    c = TestClient(appmod.app)
+    for _ in range(10):
+        assert c.post("/api/auth/guest", json={}).status_code == 200
+    assert c.post("/api/auth/guest", json={}).status_code == 429
+
+
+def test_login_failures_are_limited():
+    c = TestClient(appmod.app)
+    for _ in range(5):
+        r = c.post("/api/auth/login", json={"email": "lock-test@example.com", "password": "nope"})
+        assert r.status_code == 401
+    r = c.post("/api/auth/login", json={"email": "lock-test@example.com", "password": "nope"})
+    assert r.status_code == 429

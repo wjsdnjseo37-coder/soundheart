@@ -12,6 +12,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -72,6 +73,49 @@ def _email_ok(email: str) -> bool:
 
 def _clean(v, limit=200) -> str:
     return re.sub(r"\s+", " ", str(v or "")).strip()[:limit]
+
+
+def client_ip(request: Request) -> str:
+    """방문자 IP — Render 프록시가 붙인 X-Forwarded-For 의 **마지막** 값을 쓴다.
+
+    `request.client.host` 은 프록시 뒤에서 모두 같은 주소라 한 사람의 요청이 전체 한도가
+    되었다. 맨 앞 값은 브라우저가 지어낼 수 있어 바꿔 넣으면 제한을 피할 수 있으므로
+    목록의 마지막 값부터 IP 모양인 것을 고르고, 없으면 X-Real-IP → 소켓 순서로 돌아간다.
+    """
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    for raw in reversed([part.strip() for part in forwarded.split(",") if part.strip()]):
+        try:
+            return str(ipaddress.ip_address(raw))
+        except ValueError:
+            continue
+    real = (request.headers.get("x-real-ip") or "").strip()
+    if real:
+        try:
+            return str(ipaddress.ip_address(real))
+        except ValueError:
+            pass
+    return (request.client.host if request.client else "") or "-"
+
+
+# 로그인·가입·체험 생성 시도 제한 — IP 기준(메모리). 시험에서는 conftest가 비웁니다.
+_AUTH_HITS: dict[str, list[float]] = {}
+_LOGIN_FAILS: dict[str, list[float]] = {}
+
+
+def _auth_limit(key: str, limit: int, window: int) -> bool:
+    """window 초 안에 limit 번을 넘으면 True(막는다)."""
+    now = time.time()
+    hits = [t for t in _AUTH_HITS.get(key, []) if now - t < window]
+    if len(hits) >= limit:
+        _AUTH_HITS[key] = hits
+        return True
+    hits.append(now)
+    _AUTH_HITS[key] = hits
+    if len(_AUTH_HITS) > 4000:
+        for k in list(_AUTH_HITS)[:1000]:
+            if all(now - t >= window for t in _AUTH_HITS.get(k, [])):
+                _AUTH_HITS.pop(k, None)
+    return False
 
 
 # ---------------------------------------------------------------- 성인인증(19+)
@@ -525,7 +569,7 @@ _TTS_PER_MIN = 90
 
 def _tts_limit(request: Request):
     now = time.time()
-    ip = (request.client.host if request.client else "") or "-"
+    ip = client_ip(request)
     hits = [t for t in _TTS_HITS.get(ip, []) if now - t < 60]
     if len(hits) >= _TTS_PER_MIN:
         _TTS_HITS[ip] = hits
@@ -597,8 +641,10 @@ def api_me(sh_sid: str | None = Cookie(default=None)):
 
 
 @app.post("/api/auth/guest")
-def api_guest(response: Response, body: dict | None = None):
+def api_guest(request: Request, response: Response, body: dict | None = None):
     body = body or {}
+    if _auth_limit("guest:" + client_ip(request), 10, 3600):
+        raise HTTPException(429, "잠시 뒤에 다시 시도해 주세요", headers={"Retry-After": "600"})
     uid = new_id()
     name = _clean(body.get("name"), 12) or "게스트"
     store().insert("sh_users", {
@@ -612,7 +658,9 @@ def api_guest(response: Response, body: dict | None = None):
 
 
 @app.post("/api/auth/register")
-def api_register(response: Response, body: dict):
+def api_register(request: Request, response: Response, body: dict):
+    if _auth_limit("register:" + client_ip(request), 10, 3600):
+        raise HTTPException(429, "잠시 뒤에 다시 시도해 주세요", headers={"Retry-After": "600"})
     email = _clean(body.get("email"), 120).lower()
     pw = str(body.get("password") or "")
     name = _clean(body.get("name"), 12) or "밤하늘"
@@ -636,12 +684,27 @@ def api_register(response: Response, body: dict):
 
 
 @app.post("/api/auth/login")
-def api_login(response: Response, body: dict):
+def api_login(request: Request, response: Response, body: dict):
     email = _clean(body.get("email"), 120).lower()
     pw = str(body.get("password") or "")
+    ip = client_ip(request)
+    key = f"{ip}|{email}"
+    now = time.time()
+    fails = [t for t in _LOGIN_FAILS.get(key, []) if now - t < 600]
+    _LOGIN_FAILS[key] = fails
+    ip_fails = [t for t in _LOGIN_FAILS.get("ip:" + ip, []) if now - t < 600]
+    _LOGIN_FAILS["ip:" + ip] = ip_fails
+    if len(fails) >= 5 or len(ip_fails) >= 20:
+        raise HTTPException(429, "로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요",
+                            headers={"Retry-After": "600"})
     u = store().one("SELECT * FROM sh_users WHERE email=?", [email])
     if not u or not u["pw"] or not _check_pw(pw, u["pw"]):
+        fails.append(now)
+        _LOGIN_FAILS[key] = fails
+        ip_fails.append(now)
+        _LOGIN_FAILS["ip:" + ip] = ip_fails
         raise HTTPException(401, "이메일 또는 비밀번호가 맞지 않아요")
+    _LOGIN_FAILS.pop(key, None)
     _set_session(response, u["id"])
     data = me_payload(u)
     data.update({"ok": True, "loggedIn": True})
@@ -649,9 +712,15 @@ def api_login(response: Response, body: dict):
 
 
 @app.post("/api/auth/demo")
-def api_demo(response: Response, body: dict | None = None):
-    """1클릭 체험 로그인 — 새 체험 계정을 만들어 바로 시작합니다."""
+def api_demo(request: Request, response: Response, body: dict | None = None):
+    """1클릭 체험 로그인 — 새 체험 계정을 만들어 바로 시작합니다.
+
+    같은 인터넷 주소에서 시간당 10개까지만 — 코인·계정 양산을 막는다(2026-12-20 보안 점검).
+    """
     body = body or {}
+    if _auth_limit("demo:" + client_ip(request), 10, 3600):
+        raise HTTPException(429, "체험 계정을 너무 많이 만들었어요. 잠시 뒤에 다시 시도해 주세요",
+                            headers={"Retry-After": "600"})
     names = ["별빛여행자", "밤의산책자", "새벽라디오", "안개정원", "달빛서점"]
     name = _clean(body.get("name"), 12) or secrets.choice(names)
     uid = new_id()
