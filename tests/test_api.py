@@ -609,3 +609,8 @@ def test_login_failures_are_limited():
         assert r.status_code == 401
     r = c.post("/api/auth/login", json={"email": "lock-test@example.com", "password": "nope"})
     assert r.status_code == 429
+
+
+def test_cloudflare_connecting_ip_wins_over_forwarded_for():
+    assert appmod.client_ip(_FakeReq({"cf-connecting-ip": "192.0.2.55",
+                                      "x-forwarded-for": "1.2.3.4, 203.0.113.9"})) == "192.0.2.55"

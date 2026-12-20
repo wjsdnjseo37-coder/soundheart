@@ -82,6 +82,13 @@ def client_ip(request: Request) -> str:
     되었다. 맨 앞 값은 브라우저가 지어낼 수 있어 바꿔 넣으면 제한을 피할 수 있으므로
     목록의 마지막 값부터 IP 모양인 것을 고르고, 없으면 X-Real-IP → 소켓 순서로 돌아간다.
     """
+    # Cloudflare 를 거치면 이 값이 실제 방문자 IP — 플랫폼이 덮어쓰므로 위조할 수 없습니다.
+    cf = (request.headers.get("cf-connecting-ip") or "").strip()
+    if cf:
+        try:
+            return str(ipaddress.ip_address(cf))
+        except ValueError:
+            pass
     forwarded = request.headers.get("x-forwarded-for") or ""
     for raw in reversed([part.strip() for part in forwarded.split(",") if part.strip()]):
         try:
